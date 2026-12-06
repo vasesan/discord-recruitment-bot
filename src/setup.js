@@ -66,6 +66,15 @@ async function main(){
   const g=client.guilds.cache.get(guildId);
   if(!g)throw Error('上記URLで招待後、もう一度実行してください');
   console.log('対象',g.name,g.id,client.user.tag);
+  const manual=require('./manual-config').load(process.env.MANUAL_CONFIG_FILE||'./data/manual.json');
+  if(manual){
+   // 手動構成: 読み取りだけで検証する。作成・変更はしない。
+   if(manual.guildId!==guildId||manual.bot!==id)throw Error('手動構成のサーバーまたはBotが一致しません');
+   const result=await require('./manual-config').verify(g,manual);
+   console.log(require('./manual-config').report(result));
+   if(result.disabled.has('guild'))process.exitCode=1;
+   return;
+  }
   const c=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{guildId,bot:id};
   await setup(g,c,()=>{fs.writeFileSync(file+'.tmp',JSON.stringify(c,null,2));fs.renameSync(file+'.tmp',file)});
  }finally{clearTimeout(timeout);client.destroy()}

@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { planFreeChat } = require('./free-chat');
 const { Readable } = require('node:stream');
 const sharp = require('sharp');
 
@@ -45,7 +46,15 @@ const {
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const {guildId:PRIMARY_GUILD_ID,names}=require('./setup');
-const cfg=fs.existsSync('./data/guild.json')?JSON.parse(fs.readFileSync('./data/guild.json')):{};
+const manualConfig=require('./manual-config');
+const MANUAL_CONFIG_FILE=process.env.MANUAL_CONFIG_FILE||'./data/manual.json';
+const cfg=manualConfig.load(MANUAL_CONFIG_FILE)||(fs.existsSync('./data/guild.json')?JSON.parse(fs.readFileSync('./data/guild.json')):{});
+const MANUAL_MODE=cfg.mode==='manual';
+// 手動構成で検証に失敗した用途。clientReady で埋める。
+// 検証が終わるまでは手動構成の機能をすべて止めておく（fail closed）
+const manualDisabled=new Set();
+let manualVerified=!MANUAL_MODE;
+function featureEnabled(key){return manualVerified&&Boolean(cfg[key])&&!manualDisabled.has(key);}
 if(require.main===module && (!cfg.ready||cfg.guildId!==PRIMARY_GUILD_ID||cfg.bot!==CLIENT_ID))throw Error('先に setup.js を実行してください');
 const DATA_FILE = path.resolve(process.env.DATA_FILE || './data/state.json');
 const HELP_CONTENT_FILE = path.resolve(process.env.HELP_CONTENT_FILE || './help.md');
@@ -65,18 +74,23 @@ const USE_YOUTUBE_COOKIES = /^(1|true|yes)$/i.test(process.env.YOUTUBE_COOKIES_E
 const ANNOUNCEMENT_CHANNEL_ID=cfg.recruit, RECRUITMENT_VOICE_CHANNEL_ID=cfg.limited;
 const ADMIN_ROLE_ID=cfg.admin,ADMIN_COMMAND_CHANNEL_ID=cfg.staff,ADMIN_ANNOUNCEMENT_CHANNEL_ID=cfg.notice;
 const MEMBER_ROLE_ID=cfg.member,SUPPORT_CENTER_CHANNEL_ID=cfg.support,SUPPORT_NOTIFY_USER_ID=cfg.owner;
-const SUPPORT_RESOLVED_TAG_ID=null,SUPPORT_IN_PROGRESS_TAG_NAME='対応中';
+const SUPPORT_RESOLVED_TAG_ID=cfg.supportResolvedTag||null,SUPPORT_IN_PROGRESS_TAG_NAME='対応中';
+const SUPPORT_ADMINS=cfg.supportAdmins||[];
 const TANABATA_AUTHOR_NOTIFY_USER_ID=cfg.owner,PRIVATE_ROOM_CREATE_VOICE_CHANNEL_ID=cfg.room;
 const TANABATA_TEST_CHANNEL_ID=cfg.staff;
-const LISTEN_ONLY_PAIRS={[cfg.free]:cfg.listen1,second:cfg.listen2,third:cfg.listen3};
-const FREE_CHAT_VOICE_CHANNEL_IDS = Object.keys(LISTEN_ONLY_PAIRS);
+// 手動構成ではフリーチャット1〜3と聞き専1〜3を順に対応させる
+const FREE_CHAT_SLOTS=MANUAL_MODE?[cfg.free1,cfg.free2,cfg.free3].filter(Boolean):[cfg.free].filter(Boolean);
+const LISTEN_ONLY_PAIRS=MANUAL_MODE
+  ?Object.fromEntries([[cfg.free1,cfg.listen1],[cfg.free2,cfg.listen2],[cfg.free3,cfg.listen3]].filter(([v,t])=>v&&t))
+  :{[cfg.free]:cfg.listen1,second:cfg.listen2,third:cfg.listen3};
+const FREE_CHAT_VOICE_CHANNEL_IDS = MANUAL_MODE?FREE_CHAT_SLOTS:Object.keys(LISTEN_ONLY_PAIRS);
 const FREE_CHAT_BASE_VOICE_CHANNEL_ID = FREE_CHAT_VOICE_CHANNEL_IDS[0];
 const FREE_CHAT_BASE_NAME = 'フリーチャット📞';
 const ALWAYS_VISIBLE_LISTEN_ONLY_CHANNEL_ID = LISTEN_ONLY_PAIRS[FREE_CHAT_BASE_VOICE_CHANNEL_ID];
 const SHARED_LISTEN_ONLY_CHANNEL_ID=cfg.music,MUSIC_COMMAND_CHANNEL_ID=cfg.music,TANABATA_CHANNEL_ID=cfg.notice;
 const legacyMusicGuild=process.env.PERSONAL_MUSIC_GUILD_ID||'841974239375523840';
 const MUSIC_COMMAND_CHANNELS_BY_GUILD={[legacyMusicGuild]:'919060254694703105',[PRIMARY_GUILD_ID]:cfg.music};
-const CONDITIONAL_VOICE_CHANNEL_IDS=[cfg.extra1,cfg.extra2];
+const CONDITIONAL_VOICE_CHANNEL_IDS=[cfg.extra1,cfg.extra2].filter(Boolean);
 const TTS_MIN_VALUE = 0.5;
 const TTS_MAX_VALUE = 2;
 const TTS_VOLUME_MIN_VALUE = 0.2;
@@ -106,6 +120,11 @@ const GAMES = {
   drinking: { label: '飲み会', emoji: '🍻', roleId: cfg.drinking, color: 0xf2994a },
   everyone: { label: '全員を呼び出し', emoji: '📢', roleId: MEMBER_ROLE_ID, color: 0x5865f2 },
 };
+
+if (MANUAL_MODE) {
+  for (const [key, game] of Object.entries(GAMES)) if (!game.roleId) delete GAMES[key];
+}
+const NOTIFY_ROLE_NAMES = Object.fromEntries(Object.entries(names).filter(([key]) => !MANUAL_MODE || cfg[key]));
 
 const STATUS = {
   join: { label: '参加', emoji: '✅', style: ButtonStyle.Success },
@@ -394,7 +413,7 @@ const commands = [
   adminChannelMessageCommand,
   privateRoomCommand,
   new SlashCommandBuilder().setName('通知ロール').setDescription('ゲーム別の募集通知を受け取る・解除する')
-   .addStringOption(o=>o.setName('ゲーム').setDescription('通知の種類').setRequired(true).addChoices(...Object.entries(names).map(([value,name])=>({name,value})))),
+   .addStringOption(o=>o.setName('ゲーム').setDescription('通知の種類').setRequired(true).addChoices(...Object.entries(NOTIFY_ROLE_NAMES).map(([value,name])=>({name,value})))),
   ttsCommand,ttsStopCommand,ttsSettingsCommand,ttsDictionaryCommand.setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 ]
   .map((command) => command.toJSON());
@@ -752,6 +771,10 @@ function parseFreeChatDisplayIndex(name) {
 }
 
 function isManagedFreeChatVoiceChannel(channel) {
+  if (MANUAL_MODE) {
+    return channel?.type === ChannelType.GuildVoice
+      && (FREE_CHAT_SLOTS.includes(channel.id) || Boolean(store.data.managedFree?.[channel.id]));
+  }
   return channel?.type === ChannelType.GuildVoice
     && (
       channel.id === FREE_CHAT_BASE_VOICE_CHANNEL_ID
@@ -894,7 +917,57 @@ async function syncFreeChatVoiceChannels(guild) {
   return { anyActive, activeByDisplayIndex };
 }
 
+// 手動構成: 常設VCは触らず、Bot が作った追加VCだけ作成・改名・削除する。聞き専 n は VC n 使用中だけ表示。
+async function syncManualFreeChat(guild) {
+  if (!manualVerified || !FREE_CHAT_SLOTS.length || ['free1', 'free2', 'free3'].some((key) => manualDisabled.has(key))) return;
+  await guild.channels.fetch().catch(() => null);
+  const humans = (channel) => Boolean(channel?.members?.some((member) => !member.user.bot));
+  const slotChannels = FREE_CHAT_SLOTS.map((id) => guild.channels.cache.get(id));
+  if (slotChannels.some((channel) => !channel?.isVoiceBased?.())) return;
+  const base = slotChannels[0];
+  const extras = guild.channels.cache
+    .filter((channel) => channel.type === ChannelType.GuildVoice && store.data.managedFree?.[channel.id] && !FREE_CHAT_SLOTS.includes(channel.id))
+    .sort((a, b) => a.rawPosition - b.rawPosition)
+    .map((channel) => ({ id: channel.id, name: channel.name, active: humans(channel), channel }));
+  for (const id of Object.keys(store.data.managedFree || {})) {
+    if (!guild.channels.cache.has(id)) delete store.data.managedFree[id];
+  }
+  const plan = planFreeChat({
+    slots: slotChannels.map((channel) => ({ id: channel.id, active: humans(channel) })),
+    extras,
+    displayName: freeChatDisplayName,
+  });
+  for (const id of plan.remove) {
+    if (!store.data.managedFree?.[id] || FREE_CHAT_SLOTS.includes(id)) continue;
+    await guild.channels.cache.get(id)?.delete('空になった追加フリーチャットVCを削除')
+      .then(() => { delete store.data.managedFree[id]; })
+      .catch((error) => console.error(`追加フリーチャットVC ${id} の削除に失敗しました:`, error.message));
+  }
+  for (const { id, name } of plan.rename) {
+    if (!store.data.managedFree?.[id]) continue;
+    await guild.channels.cache.get(id)?.setName(name, '追加フリーチャットVCを前詰め')
+      .catch((error) => console.error(`追加フリーチャットVC ${id} の名前変更に失敗しました:`, error.message));
+  }
+  if (plan.create) {
+    const created = await guild.channels.create({ ...cloneFreeChatVoiceOptions(base, plan.create), parent: base.parentId })
+      .catch((error) => { console.error(`追加フリーチャットVC ${plan.create} の作成に失敗しました:`, error.message); return null; });
+    if (created) {
+      store.data.managedFree ||= {}; store.data.managedFree[created.id] = true;
+      const last = slotChannels.concat(extras.map((extra) => extra.channel)).reduce((a, b) => (b.rawPosition > a.rawPosition ? b : a));
+      await created.setPosition(last.rawPosition + 1).catch(() => {});
+    }
+  }
+  await store.save();
+  const pairs = [[cfg.listen1, 'listen1'], [cfg.listen2, 'listen2'], [cfg.listen3, 'listen3']];
+  for (const [index, [textChannelId, key]] of pairs.entries()) {
+    // 聞き専1は運営者の設定のまま。2・3は対応VCの使用中だけ全員へ表示し、空いたら元の権限へ戻す。
+    if (index === 0 || !textChannelId || manualDisabled.has(key) || !FREE_CHAT_SLOTS[index]) continue;
+    await setListenOnlyChannelVisibility(guild, textChannelId, Boolean(plan.activeBySlot[index + 1]));
+  }
+}
+
 async function syncListenOnlyChannels(guild) {
+  if (MANUAL_MODE) return syncManualFreeChat(guild);
   const freeChatState = await syncFreeChatVoiceChannels(guild);
   const listenOnlyChannelIds = Object.values(LISTEN_ONLY_PAIRS);
   for (const [index, textChannelId] of listenOnlyChannelIds.entries()) {
@@ -3049,6 +3122,7 @@ async function handleMusicSettingSelect(interaction) {
 }
 
 async function getRecruitmentVoiceChannel(guild) {
+  if (!featureEnabled('limited')) throw new Error('募集用VCは未設定です。');
   const channel = await guild.channels.fetch(RECRUITMENT_VOICE_CHANNEL_ID);
   if (!channel?.isVoiceBased() || !channel.permissionOverwrites) {
     throw new Error(`VC ${RECRUITMENT_VOICE_CHANNEL_ID} が見つからないか、ボイスチャンネルではありません。`);
@@ -3278,6 +3352,10 @@ async function deletePrivateRoomIfEmpty(guild, channelId) {
 }
 
 async function handlePrivateRoomCommand(interaction) {
+  if (!featureEnabled('room')) {
+    await interaction.reply({ content: '個室VCの機能は現在未設定です。', flags: MessageFlags.Ephemeral });
+    return;
+  }
   const { roomRecord, channel, notOwner } = await fetchOwnedPrivateRoom(interaction);
   if (notOwner) {
     await interaction.reply({ content: '部屋主本人だけが部屋設定を変更できます。', flags: MessageFlags.Ephemeral });
@@ -3520,7 +3598,7 @@ async function resetVoiceAccess(guild) {
 
 async function resetVoiceAccessIfEmpty(guild) {
   const voiceAccess = store.data.voiceAccess;
-  if (!voiceAccess) return false;
+  if (!voiceAccess || !featureEnabled('limited')) return false;
   const hasOpenRecruitment = Object.values(store.data.recruitments).some((record) =>
     record.voiceSessionId === voiceAccess.sessionId && !record.closed && !record.voiceAccessRevoked);
   if (hasOpenRecruitment) return false;
@@ -3851,6 +3929,10 @@ function responseButtons(disabled = false, options = {}) {
   return new ActionRowBuilder().addComponents(...buttons);
 }
 
+function limitedVoiceUnavailable() {
+  return MANUAL_MODE && !featureEnabled('limited');
+}
+
 function ownerCancelButton(messageId, limitedVoiceEnabled = false) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -3863,9 +3945,9 @@ function ownerCancelButton(messageId, limitedVoiceEnabled = false) {
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(`recruit-voice:${messageId}`)
-      .setLabel(limitedVoiceEnabled ? '限定VCを使用中' : '限定VCで開催する')
+      .setLabel(limitedVoiceEnabled ? '限定VCを使用中' : limitedVoiceUnavailable() ? '限定VCは未設定' : '限定VCで開催する')
       .setStyle(ButtonStyle.Primary)
-      .setDisabled(limitedVoiceEnabled),
+      .setDisabled(limitedVoiceEnabled || limitedVoiceUnavailable()),
     new ButtonBuilder()
       .setCustomId(`recruit-edit:${messageId}`)
       .setLabel('募集を編集')
@@ -3922,9 +4004,9 @@ function ownerFullControls(messageId, limitedVoiceEnabled = false, includeReopen
   const buttons = [
     new ButtonBuilder()
       .setCustomId(`recruit-voice:${messageId}`)
-      .setLabel(limitedVoiceEnabled ? '限定VCを使用中' : '限定VCで開催する')
+      .setLabel(limitedVoiceEnabled ? '限定VCを使用中' : limitedVoiceUnavailable() ? '限定VCは未設定' : '限定VCで開催する')
       .setStyle(ButtonStyle.Primary)
-      .setDisabled(limitedVoiceEnabled),
+      .setDisabled(limitedVoiceEnabled || limitedVoiceUnavailable()),
   ];
   if (includeReopen) {
     buttons.push(new ButtonBuilder()
@@ -7215,11 +7297,12 @@ async function sendSupportNotification(guild, { author, title, content, url, att
   const components = buttons.length
     ? [new ActionRowBuilder().addComponents(...buttons)]
     : [];
+  const notifyUserIds = MANUAL_MODE ? SUPPORT_ADMINS.map((admin) => admin.userId) : [SUPPORT_NOTIFY_USER_ID].filter(Boolean);
   const sent = await adminChannel.send({
-    content: `<@${SUPPORT_NOTIFY_USER_ID}> サポートセンターに新しい投稿があります。内容を確認して返信をお願いします。`,
+    content: `${notifyUserIds.map((id) => `<@${id}>`).join(' ')} サポートセンターに新しい投稿があります。内容を確認して返信をお願いします。`.trim(),
     embeds: [embed],
     components,
-    allowedMentions: { users: [SUPPORT_NOTIFY_USER_ID], roles: [] },
+    allowedMentions: { users: notifyUserIds, roles: [] },
   });
   if (threadId && store.data.supportTickets?.[threadId]) {
     store.data.supportTickets[threadId].adminChannelId = sent.channelId;
@@ -7269,7 +7352,9 @@ async function handleSupportStart(interaction) {
     return;
   }
 
-  const tagId = await ensureSupportTag(interaction.guild, SUPPORT_IN_PROGRESS_TAG_NAME);
+  const tagId = MANUAL_MODE
+    ? (featureEnabled('support') ? SUPPORT_ADMINS.find((admin) => admin.userId === interaction.user.id)?.inProgressTag || null : null)
+    : await ensureSupportTag(interaction.guild, SUPPORT_IN_PROGRESS_TAG_NAME);
   if (tagId) {
     const appliedTags = new Set(thread.appliedTags || []);
     appliedTags.add(tagId);
@@ -7315,9 +7400,13 @@ async function handleSupportResolve(interaction) {
   }
 
   const appliedTags = new Set(thread.appliedTags || []);
-  const inProgressTagId = await findSupportTagId(interaction.guild, SUPPORT_IN_PROGRESS_TAG_NAME);
-  if (inProgressTagId) appliedTags.delete(inProgressTagId);
-  appliedTags.add(SUPPORT_RESOLVED_TAG_ID);
+  if (MANUAL_MODE) {
+    for (const admin of SUPPORT_ADMINS) if (admin.inProgressTag) appliedTags.delete(admin.inProgressTag);
+  } else {
+    const inProgressTagId = await findSupportTagId(interaction.guild, SUPPORT_IN_PROGRESS_TAG_NAME);
+    if (inProgressTagId) appliedTags.delete(inProgressTagId);
+  }
+  if (SUPPORT_RESOLVED_TAG_ID && featureEnabled('support')) appliedTags.add(SUPPORT_RESOLVED_TAG_ID);
   await thread.setAppliedTags([...appliedTags], 'サポート投稿を解決済みに変更');
   await thread.setLocked(true, 'サポート投稿を解決済みに変更');
   await thread.setArchived(true, 'サポート投稿を解決済みに変更');
@@ -7349,7 +7438,8 @@ async function ensureMemberRole(member) {
   if (member.user.bot || member.pending || member.roles.cache.has(MEMBER_ROLE_ID)) return false;
   const memberRole = member.guild.roles.cache.get(MEMBER_ROLE_ID)
     || await member.guild.roles.fetch(MEMBER_ROLE_ID).catch(() => null);
-  if (!memberRole || memberRole.permissions.bitfield!==0n) return false;
+  if (!memberRole || !featureEnabled('member')) return false;
+  if (MANUAL_MODE ? manualConfig.dangerousPermissions(memberRole).length : memberRole.permissions.bitfield!==0n) return false;
   const botMember = member.guild.members.me || await member.guild.members.fetchMe();
   if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
     throw new Error('Botに「ロールの管理」権限がありません。');
@@ -7362,6 +7452,7 @@ async function ensureMemberRole(member) {
 }
 
 async function syncMemberRoles(guild) {
+  if (!featureEnabled('member')) return 0;
   const memberRole = guild.roles.cache.get(MEMBER_ROLE_ID)
     || await guild.roles.fetch(MEMBER_ROLE_ID).catch(() => null);
   if (!memberRole) return 0;
@@ -7381,6 +7472,14 @@ async function syncMemberRoles(guild) {
 client.once('clientReady', async () => {
   console.log(`${client.user.tag} としてログインしました。`);
   setBotVersionPresence();
+  if (MANUAL_MODE) {
+    const guild = client.guilds.cache.get(PRIMARY_GUILD_ID);
+    const result = guild ? await manualConfig.verify(guild, cfg).catch((error) => ({ problems: [{ key: 'guild', message: error.message }], disabled: new Set(['guild']) })) : { problems: [{ key: 'guild', message: 'サーバーに参加していません' }], disabled: new Set(['guild']) };
+    for (const key of result.disabled) manualDisabled.add(key);
+    manualVerified = true;
+    console.log(manualConfig.report(result));
+    if (manualDisabled.has('guild')) { console.error('手動構成の検証に失敗したため終了します'); process.exit(1); }
+  }
   try { await registerCommands(); } catch(e){console.error(e.message);process.exit(1)}
   for (const guild of client.guilds.cache.values()) {
     if (!isPrimaryGuild(guild.id)) continue;
@@ -7421,9 +7520,9 @@ client.on('interactionCreate', async (interaction) => {
     if (interaction.isChatInputCommand()) {
       if(interaction.commandName==='通知ロール'){
         const key=interaction.options.getString('ゲーム',true);
-        if(!Object.hasOwn(names,key))throw Error('対象外');
+        if(!Object.hasOwn(NOTIFY_ROLE_NAMES,key)||!featureEnabled(key))return await interaction.reply({content:'この通知ロールは現在使えません。',flags:MessageFlags.Ephemeral});
         const role=await getNotificationRole(interaction.guild,key);
-        if(!role.editable||role.permissions.bitfield!==0n||role.id===cfg.admin)throw Error('ロール権限を確認してください');
+        if(!role.editable||role.id===cfg.admin||(MANUAL_MODE?manualConfig.dangerousPermissions(role).length:role.permissions.bitfield!==0n))throw Error('ロール権限を確認してください');
         const member=interaction.member;
         const remove=member.roles.cache.has(role.id);
         await member.roles[remove?'remove':'add'](role);
@@ -7570,7 +7669,7 @@ client.on('guildMemberUpdate', async (oldMember, newMember) => {
 
 client.on('threadCreate', async (thread) => {
   if (!isPrimaryGuild(thread.guild?.id)) return;
-  if (thread.parentId !== SUPPORT_CENTER_CHANNEL_ID || !thread.guild) return;
+  if (!SUPPORT_CENTER_CHANNEL_ID || thread.parentId !== SUPPORT_CENTER_CHANNEL_ID || !thread.guild) return;
   try {
     const starter = await fetchThreadStarterMessage(thread);
     const author = starter?.author
@@ -7595,7 +7694,7 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
   try {
     if (oldState.channelId !== newState.channelId) {
       const primaryGuildEvent = isPrimaryGuild(oldState.guild.id);
-      if (primaryGuildEvent && newState.channelId === PRIVATE_ROOM_CREATE_VOICE_CHANNEL_ID && newState.member) {
+      if (primaryGuildEvent && featureEnabled('room') && newState.channelId && newState.channelId === PRIVATE_ROOM_CREATE_VOICE_CHANNEL_ID && newState.member) {
         await createPrivateVoiceRoom(newState.member);
       }
       if (primaryGuildEvent && oldState.channelId && store.data.privateRooms?.[oldState.channelId]) {
@@ -7645,7 +7744,7 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
         }
       }
 
-      if (primaryGuildEvent && oldState.channelId === RECRUITMENT_VOICE_CHANNEL_ID) {
+      if (primaryGuildEvent && featureEnabled('limited') && oldState.channelId && oldState.channelId === RECRUITMENT_VOICE_CHANNEL_ID) {
         const channel = await getRecruitmentVoiceChannel(oldState.guild);
         const hasHumanMembers = channel.members.some((member) => member.id !== client.user?.id);
         if (!hasHumanMembers) {
@@ -7706,6 +7805,12 @@ if (require.main === module) {
 
 module.exports = {
   startAdminWeb,
+  syncListenOnlyChannels,
+  ensureMemberRole,
+  syncMemberRoles,
+  featureEnabled,
+  // テスト用: 手動構成の検証結果を反映する
+  __setManualVerified(disabled = []) { manualDisabled.clear(); for (const key of disabled) manualDisabled.add(key); manualVerified = true; },
   GAMES,
   FORTUNE_CATEGORIES,
   STATUS,
