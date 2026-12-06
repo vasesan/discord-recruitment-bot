@@ -1,3 +1,5 @@
+// 開発フォルダの data/manual.json に影響されないようにする
+process.env.MANUAL_CONFIG_FILE = require('node:path').join(__dirname, 'no-manual-config.json');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
