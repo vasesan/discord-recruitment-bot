@@ -72,7 +72,8 @@ async function main(){
    if(manual.guildId!==guildId||manual.bot!==id)throw Error('手動構成のサーバーまたはBotが一致しません');
    const result=await require('./manual-config').verify(g,manual);
    console.log(require('./manual-config').report(result));
-   if(result.disabled.has('guild'))process.exitCode=1;
+   // 切り替え前の確認なので、1つでも問題があれば失敗にして旧版を止めさせない
+   if(result.problems.length)process.exitCode=1;
    return;
   }
   const c=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{guildId,bot:id};

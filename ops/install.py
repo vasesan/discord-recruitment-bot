@@ -37,7 +37,9 @@ def main():
     sha=run('git','-C',HERE.parent,'rev-parse','HEAD').decode().strip()
     if run('git','-C',HERE.parent,'status','--porcelain').strip():sys.exit('Install from a clean production checkout')
     print('Verified old bot',ver,'New commit',sha,flush=True)
-    if input('Create 13 channels, a category and 12 roles, switch bot and enable production updates? Type YES: ')!='YES':sys.exit('Cancelled')
+    manual=(DATA/'manual.json').is_file()
+    question='Verify operator-made channels and roles (no changes), switch bot and enable production updates? Type YES: ' if manual else 'Create 13 channels, a category and 12 roles, switch bot and enable production updates? Type YES: '
+    if input(question)!='YES':sys.exit('Cancelled')
     for cmd in ['git','systemctl','runuser','python3','apt-get']:
         if not shutil.which(cmd):sys.exit('Missing: '+cmd)
     account('vasebuild',CACHE)
