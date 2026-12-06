@@ -1,0 +1,19 @@
+[Unit]
+Description=Vase Discord Bot
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=vasebot
+WorkingDirectory=/opt/vasebot/current
+ExecStart=/usr/bin/python3 /opt/vasebot/launch.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vasebot
+UMask=0077
+[Install]
+WantedBy=multi-user.target

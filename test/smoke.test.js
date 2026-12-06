@@ -57,7 +57,7 @@ test('DiscordコマンドがJSONへ変換できる', () => {
     '更新情報',
     'お知らせ',
     'チャット送信',
-    '部屋設定',
+    '部屋設定','通知ロール','読み上げ','読み上げ終了','読み上げ設定','読み上げ辞書登録',
   ]);
   const recruitment = commands.find((command) => command.name === '募集');
   assert.equal(recruitment.options?.length || 0, 0);
@@ -164,8 +164,8 @@ test('新しいゲームと全員募集が募集の選択肢に含まれる', ()
   assert.equal(options.findIndex((option) => option.value === 'madamis') + 1,
     options.findIndex((option) => option.value === 'other'));
   assert.deepEqual(options.slice(-2).map((option) => option.value), ['drinking', 'everyone']);
-  assert.equal(GAMES.everyone.roleId, '1519333096309395516');
-  assert.equal(GAMES.splatoon.roleId, '1519404400043626496');
+  assert.equal(GAMES.everyone.roleId, undefined);
+  assert.equal(GAMES.splatoon.roleId, undefined);
 });
 
 test('緊急募集はゲーム選択パネルと足りない人数入力を使う', () => {

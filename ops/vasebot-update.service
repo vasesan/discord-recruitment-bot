@@ -1,0 +1,12 @@
+[Unit]
+Description=Check reviewed Vase Bot production branch
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/vasebot/update.py
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/vasebot /var/cache/vasebuild

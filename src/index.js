@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
 const sharp = require('sharp');
-const googleTTS = require('google-tts-api');
+
 const {
   AudioPlayerStatus,
   createAudioPlayer,
@@ -44,9 +44,9 @@ const {
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
-const GUILD_ID = process.env.GUILD_ID || null;
-const PRIMARY_GUILD_ID = process.env.PRIMARY_GUILD_ID || GUILD_ID || '1519328681968009257';
-const PERSONAL_MUSIC_GUILD_ID = process.env.PERSONAL_MUSIC_GUILD_ID || '841974239375523840';
+const {guildId:PRIMARY_GUILD_ID,names}=require('./setup');
+const cfg=fs.existsSync('./data/guild.json')?JSON.parse(fs.readFileSync('./data/guild.json')):{};
+if(require.main===module && (!cfg.ready||cfg.guildId!==PRIMARY_GUILD_ID||cfg.bot!==CLIENT_ID))throw Error('先に setup.js を実行してください');
 const DATA_FILE = path.resolve(process.env.DATA_FILE || './data/state.json');
 const HELP_CONTENT_FILE = path.resolve(process.env.HELP_CONTENT_FILE || './help.md');
 const DEFAULT_BOT_VERSION = process.env.BOT_VERSION || '0.0';
@@ -62,44 +62,28 @@ const BOT_PROFILE_DESCRIPTION = [
 const VALORANT_DEFAULT_REGION = process.env.VALORANT_DEFAULT_REGION || 'ap';
 const VALORANT_REGIONS = ['ap', 'na', 'eu', 'kr', 'br', 'latam'];
 const USE_YOUTUBE_COOKIES = /^(1|true|yes)$/i.test(process.env.YOUTUBE_COOKIES_ENABLED || '');
-const ANNOUNCEMENT_CHANNEL_ID = process.env.ANNOUNCEMENT_CHANNEL_ID || '1256456334287568979';
-const RECRUITMENT_VOICE_CHANNEL_ID = process.env.RECRUITMENT_VOICE_CHANNEL_ID || '1519335930052214998';
-const ADMIN_ROLE_ID = process.env.ADMIN_ROLE_ID || '1519336397469782119';
-const ADMIN_COMMAND_CHANNEL_ID = process.env.ADMIN_COMMAND_CHANNEL_ID || '1519329330251960511';
-const ADMIN_ANNOUNCEMENT_CHANNEL_ID = process.env.ADMIN_ANNOUNCEMENT_CHANNEL_ID || '1519330711511896185';
-const MEMBER_ROLE_ID = '1519333096309395516';
-const SUPPORT_CENTER_CHANNEL_ID = '1519330182677401640';
-const SUPPORT_NOTIFY_USER_ID = '429632267732910090';
-const SUPPORT_RESOLVED_TAG_ID = '1519391361013514471';
-const SUPPORT_IN_PROGRESS_TAG_NAME = process.env.SUPPORT_IN_PROGRESS_TAG_NAME || '対応中';
-const TANABATA_AUTHOR_NOTIFY_USER_ID = process.env.TANABATA_AUTHOR_NOTIFY_USER_ID || SUPPORT_NOTIFY_USER_ID;
-const PRIVATE_ROOM_CREATE_VOICE_CHANNEL_ID = '1520766724121825280';
-const TANABATA_TEST_CHANNEL_ID = ADMIN_COMMAND_CHANNEL_ID;
-const LISTEN_ONLY_PAIRS = {
-  '1519328684278939711': '1519331849451737190',
-  '1519331453635268660': '1519331876018458624',
-  '1519331500158615664': '1519331992129503232',
-};
+const ANNOUNCEMENT_CHANNEL_ID=cfg.recruit, RECRUITMENT_VOICE_CHANNEL_ID=cfg.limited;
+const ADMIN_ROLE_ID=cfg.admin,ADMIN_COMMAND_CHANNEL_ID=cfg.staff,ADMIN_ANNOUNCEMENT_CHANNEL_ID=cfg.notice;
+const MEMBER_ROLE_ID=cfg.member,SUPPORT_CENTER_CHANNEL_ID=cfg.support,SUPPORT_NOTIFY_USER_ID=cfg.owner;
+const SUPPORT_RESOLVED_TAG_ID=null,SUPPORT_IN_PROGRESS_TAG_NAME='対応中';
+const TANABATA_AUTHOR_NOTIFY_USER_ID=cfg.owner,PRIVATE_ROOM_CREATE_VOICE_CHANNEL_ID=cfg.room;
+const TANABATA_TEST_CHANNEL_ID=cfg.staff;
+const LISTEN_ONLY_PAIRS={[cfg.free]:cfg.listen1,second:cfg.listen2,third:cfg.listen3};
 const FREE_CHAT_VOICE_CHANNEL_IDS = Object.keys(LISTEN_ONLY_PAIRS);
 const FREE_CHAT_BASE_VOICE_CHANNEL_ID = FREE_CHAT_VOICE_CHANNEL_IDS[0];
 const FREE_CHAT_BASE_NAME = 'フリーチャット📞';
 const ALWAYS_VISIBLE_LISTEN_ONLY_CHANNEL_ID = LISTEN_ONLY_PAIRS[FREE_CHAT_BASE_VOICE_CHANNEL_ID];
-const SHARED_LISTEN_ONLY_CHANNEL_ID = '1519364370923126905';
-const MUSIC_COMMAND_CHANNEL_ID = '1519364370923126905';
-const TANABATA_CHANNEL_ID = process.env.TANABATA_CHANNEL_ID || '1519329869568147686';
-const PERSONAL_MUSIC_COMMAND_CHANNEL_ID = '919060254694703105';
-const MUSIC_COMMAND_CHANNELS_BY_GUILD = {
-  [PRIMARY_GUILD_ID]: MUSIC_COMMAND_CHANNEL_ID,
-  [PERSONAL_MUSIC_GUILD_ID]: PERSONAL_MUSIC_COMMAND_CHANNEL_ID,
-};
-const CONDITIONAL_VOICE_CHANNEL_IDS = ['1519331581410676846', '1519331551278797083'];
+const SHARED_LISTEN_ONLY_CHANNEL_ID=cfg.music,MUSIC_COMMAND_CHANNEL_ID=cfg.music,TANABATA_CHANNEL_ID=cfg.notice;
+const legacyMusicGuild=process.env.PERSONAL_MUSIC_GUILD_ID||'841974239375523840';
+const MUSIC_COMMAND_CHANNELS_BY_GUILD={[legacyMusicGuild]:'919060254694703105',[PRIMARY_GUILD_ID]:cfg.music};
+const CONDITIONAL_VOICE_CHANNEL_IDS=[cfg.extra1,cfg.extra2];
 const TTS_MIN_VALUE = 0.5;
 const TTS_MAX_VALUE = 2;
 const TTS_VOLUME_MIN_VALUE = 0.2;
 const TTS_VOLUME_MAX_VALUE = 3;
 const TTS_VOICE_TYPES = {
   standard: '標準',
-  google: 'Google',
+
   deep: '低音',
   cute: '高音',
   robot: 'ロボット',
@@ -110,16 +94,16 @@ const OPENJTALK_DIC_DIR = process.env.OPENJTALK_DIC_DIR || '/var/lib/mecab/dic/o
 const OPENJTALK_VOICE_FILE = process.env.OPENJTALK_VOICE_FILE || '/usr/share/hts-voice/nitech-jp-atr503-m001/nitech_jp_atr503_m001.htsvoice';
 
 const GAMES = {
-  valorant: { label: 'VALORANT', emoji: '🎯', roleId: '1519336143563259904', color: 0xff4655 },
-  r6s: { label: 'レインボーシックス シージ', emoji: '🛡️', roleId: '1519375499296641256', color: 0xf2c94c },
-  mahjong: { label: '雀魂', emoji: '🀄', roleId: '1519336170021064798', color: 0x2f80ed },
-  splatoon: { label: 'スプラトゥーン', emoji: '🦑', roleId: '1519404400043626496', color: 0xf02d7d },
-  minecraft: { label: 'マインクラフト', emoji: '⛏️', roleId: '1519336218914066542', color: 0x6fcf97 },
-  overwatch: { label: 'Overwatch 2', emoji: '🟠', roleId: '1519336004698378320', color: 0xf99e1a },
-  apex: { label: 'APEX', emoji: '🔺', roleId: '1519336221963456572', color: 0xda292a },
-  madamis: { label: 'マダミス/TRPG', emoji: '🎲', roleId: '1519336342197244024', color: 0x7b61ff },
-  other: { label: 'その他ゲーム', emoji: '🎮', roleId: '1519336298702176358', color: 0x9b51e0 },
-  drinking: { label: '飲み会', emoji: '🍻', roleId: '1519370157116362822', color: 0xf2994a },
+  valorant: { label: 'VALORANT', emoji: '🎯', roleId: cfg.valorant, color: 0xff4655 },
+  r6s: { label: 'レインボーシックス シージ', emoji: '🛡️', roleId: cfg.r6s, color: 0xf2c94c },
+  mahjong: { label: '雀魂', emoji: '🀄', roleId: cfg.mahjong, color: 0x2f80ed },
+  splatoon: { label: 'スプラトゥーン', emoji: '🦑', roleId: cfg.splatoon, color: 0xf02d7d },
+  minecraft: { label: 'マインクラフト', emoji: '⛏️', roleId: cfg.minecraft, color: 0x6fcf97 },
+  overwatch: { label: 'Overwatch 2', emoji: '🟠', roleId: cfg.overwatch, color: 0xf99e1a },
+  apex: { label: 'APEX', emoji: '🔺', roleId: cfg.apex, color: 0xda292a },
+  madamis: { label: 'マダミス/TRPG', emoji: '🎲', roleId: cfg.madamis, color: 0x7b61ff },
+  other: { label: 'その他ゲーム', emoji: '🎮', roleId: cfg.other, color: 0x9b51e0 },
+  drinking: { label: '飲み会', emoji: '🍻', roleId: cfg.drinking, color: 0xf2994a },
   everyone: { label: '全員を呼び出し', emoji: '📢', roleId: MEMBER_ROLE_ID, color: 0x5865f2 },
 };
 
@@ -409,6 +393,9 @@ const commands = [
   adminAnnouncementCommand,
   adminChannelMessageCommand,
   privateRoomCommand,
+  new SlashCommandBuilder().setName('通知ロール').setDescription('ゲーム別の募集通知を受け取る・解除する')
+   .addStringOption(o=>o.setName('ゲーム').setDescription('通知の種類').setRequired(true).addChoices(...Object.entries(names).map(([value,name])=>({name,value})))),
+  ttsCommand,ttsStopCommand,ttsSettingsCommand,ttsDictionaryCommand.setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 ]
   .map((command) => command.toJSON());
 
@@ -547,6 +534,7 @@ store.load();
 ensureFortuneItems();
 
 const client = new Client({
+  allowedMentions:{parse:[],repliedUser:false},
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
@@ -767,7 +755,7 @@ function isManagedFreeChatVoiceChannel(channel) {
   return channel?.type === ChannelType.GuildVoice
     && (
       channel.id === FREE_CHAT_BASE_VOICE_CHANNEL_ID
-      || (typeof channel.name === 'string' && channel.name.startsWith(`${FREE_CHAT_BASE_NAME}-`))
+      || Boolean(store.data.managedFree?.[channel.id])
     );
 }
 
@@ -863,6 +851,7 @@ async function syncFreeChatVoiceChannels(guild) {
 
   const additionalChannels = channels.filter((item) => item.channel.id !== FREE_CHAT_BASE_VOICE_CHANNEL_ID);
   for (const item of additionalChannels.filter((candidate) => !candidate.active)) {
+    if(!store.data.managedFree?.[item.channel.id])continue;
     await item.channel.delete('空になったフリーチャットVCを削除')
       .catch((error) => console.error(`空のフリーチャットVC ${item.channel.id} の削除に失敗しました:`, error.message));
   }
@@ -895,6 +884,7 @@ async function syncFreeChatVoiceChannels(guild) {
           return null;
         });
       if (created) {
+        store.data.managedFree ||= {}; store.data.managedFree[created.id]=true; await store.save();
         await created.setPosition(baseItem.channel.rawPosition + displayIndex - 1)
           .catch(() => {});
       }
@@ -1033,10 +1023,10 @@ function ttsSettingsModal(userId) {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('voice')
-          .setLabel('声タイプ standard/google/deep/cute/robot/radio')
+          .setLabel('声タイプ standard/deep/cute/robot/radio')
           .setStyle(TextInputStyle.Short)
           .setValue(settings.voice)
-          .setPlaceholder('例: google')
+          .setPlaceholder('例: standard')
           .setMaxLength(20)
           .setRequired(true),
       ),
@@ -1177,22 +1167,7 @@ async function createOpenJtalkInputStream(text, settings) {
   return { input, audioFilters: buildTtsAudioFilters(settings) };
 }
 
-async function createGoogleTtsInputStream(text, settings) {
-  const url = googleTTS.getAudioUrl(text, { lang: 'ja', slow: false, host: 'https://translate.google.com' });
-  const response = await fetch(url);
-  if (!response.ok || !response.body) throw new Error(`音声取得 HTTP ${response.status}`);
-  return { input: Readable.fromWeb(response.body), audioFilters: buildTtsAudioFilters(settings) };
-}
-
-async function createTtsInputStream(text, settings) {
-  if (process.env.TTS_ENGINE === 'google' || settings.voice === 'google') {
-    return createGoogleTtsInputStream(text, settings);
-  }
-  return createOpenJtalkInputStream(text, settings).catch(async (error) => {
-    console.error('Open JTalkを使用できないためGoogle TTSへ切り替えます:', error.message);
-    return createGoogleTtsInputStream(text, settings);
-  });
-}
+async function createTtsInputStream(text,settings){return createOpenJtalkInputStream(text,settings)}
 
 async function playNextTts(guildId) {
   const session = ttsSessions.get(guildId);
@@ -1226,12 +1201,12 @@ async function handleTts(interaction) {
   const member = await interaction.guild.members.fetch(interaction.user.id);
   const voiceChannel = member.voice.channel;
   if (!voiceChannel) {
-    await interaction.reply({ content: '先に読み上げ先のVCへ参加してください。', flags: MessageFlags.Ephemeral });
+    await interaction.editReply({ content: '先に読み上げ先のVCへ参加してください。', flags: MessageFlags.Ephemeral });
     return;
   }
   const existing = ttsSessions.get(interaction.guildId);
   if (existing) {
-    await interaction.reply({
+    await interaction.editReply({
       content: `すでに <#${existing.textChannelId}> の読み上げ中です。終了する場合は \`/読み上げ終了\` を使用してください。`,
       flags: MessageFlags.Ephemeral,
     });
@@ -1273,7 +1248,7 @@ async function handleTts(interaction) {
   });
   connection.subscribe(player);
   ttsSessions.set(interaction.guildId, session);
-  await interaction.reply({
+  await interaction.editReply({
     content: `<#${voiceChannel.id}> でこのチャットの読み上げを開始しました。終了する場合は \`/読み上げ終了\` を使用してください。`,
   });
 }
@@ -2340,7 +2315,7 @@ async function canUseMusicCommand(interaction) {
 
   if (interaction.channelId === MUSIC_COMMAND_CHANNEL_ID) return true;
   await interaction.reply({
-    content: `このチャンネルで音楽bot使わないでください！https://discord.com/channels/1519328681968009257/${MUSIC_COMMAND_CHANNEL_ID} でお願いします！`,
+    content: `このチャンネルで音楽bot使わないでください！https://discord.com/channels/${PRIMARY_GUILD_ID}/${MUSIC_COMMAND_CHANNEL_ID} でお願いします！`,
     flags: MessageFlags.Ephemeral,
   });
   return false;
@@ -3590,46 +3565,12 @@ function revokeVoiceSessionRecords(records, guildId, sessionId = null) {
 
 async function registerCommands() {
   const rest = new REST({ version: '10' }).setToken(TOKEN);
-  const globalRoute = `/applications/${CLIENT_ID}/commands`;
-  const guildCommandSets = new Map([
-    [PRIMARY_GUILD_ID, commands],
-    [PERSONAL_MUSIC_GUILD_ID, musicCommands],
-  ]);
-  for (const guildId of [...guildCommandSets.keys()]) {
-    if (!client.guilds.cache.has(guildId)) {
-      guildCommandSets.delete(guildId);
-      console.warn(`コマンド登録をスキップしました。Botが未参加のサーバーです: ${guildId}`);
-    }
-  }
-
-  // 同名コマンドをグローバル登録したままサーバー登録すると、Discordの入力候補に
-  // 同じコマンドが二重表示される。コマンドはサーバー単位で登録し、グローバル側は空にする。
-  await rest.put(globalRoute, { body: [] });
-
-  await Promise.all([...guildCommandSets.entries()].map(([guildId, body]) =>
-    rest.put(`/applications/${CLIENT_ID}/guilds/${guildId}/commands`, { body })));
-  console.log(`旧グローバルコマンドを削除し、サーバーコマンドを登録しました: main=${PRIMARY_GUILD_ID}, music=${PERSONAL_MUSIC_GUILD_ID}`);
-  return;
-
-  const guildIds = GUILD_ID ? [GUILD_ID] : [...client.guilds.cache.keys()];
-
-  if (guildIds.length) {
-    // 以前登録した入力項目付きのグローバルコマンドが残ると、Discordに
-    // 同名コマンドが二重表示されるため、サーバー版を登録する前に削除する。
-    const globalRoute = `/applications/${CLIENT_ID}/commands`;
-    await rest.put(globalRoute, { body: [] });
-    const remainingGlobalCommands = await rest.get(globalRoute);
-    if (remainingGlobalCommands.length) {
-      throw new Error(`旧グローバルコマンドが${remainingGlobalCommands.length}件残っています。`);
-    }
-    await Promise.all(guildIds.map((guildId) =>
-      rest.put(`/applications/${CLIENT_ID}/guilds/${guildId}/commands`, { body: commands })));
-    console.log(`旧グローバルコマンドを削除し、${guildIds.length}個のサーバーへコマンドを登録しました。`);
-    return;
-  }
-
-  await rest.put(`/applications/${CLIENT_ID}/commands`, { body: commands });
-  console.log('グローバルコマンドを登録しました。');
+  if(!client.guilds.cache.has(PRIMARY_GUILD_ID)||client.user.id!==CLIENT_ID)throw Error('対象サーバーまたはBotが一致しません');
+  await rest.put('/applications/'+CLIENT_ID+'/guilds/'+PRIMARY_GUILD_ID+'/commands',{body:commands});
+  if(!ADMIN_WEB_PASSWORD)throw Error('管理Web用のパスワードが未設定です');
+  if(!fs.existsSync(HELP_CONTENT_FILE))fs.copyFileSync('./help.md',HELP_CONTENT_FILE);
+  await startAdminWeb();
+  console.log('VASE_READY '+PRIMARY_GUILD_ID+' '+commands.length);
 }
 
 async function getNotificationRole(guild, gameKey) {
@@ -3701,7 +3642,7 @@ function buildHelpEmbed() {
       },
       {
         name: '困ったときは',
-        value: 'https://discord.com/channels/1519328681968009257/1519330182677401640 まで内容を投稿してください。できるだけ詳しく書いてもらえると助かります！',
+        value: `https://discord.com/channels/${PRIMARY_GUILD_ID}/${SUPPORT_CENTER_CHANNEL_ID} まで内容を投稿してください。できるだけ詳しく書いてもらえると助かります！`,
       }
     )
 }
@@ -4654,7 +4595,7 @@ function canUseAdminCommand(interaction) {
   const hasAdminRole = roles?.cache?.has?.(ADMIN_ROLE_ID)
     || (Array.isArray(roles) && roles.includes(ADMIN_ROLE_ID));
   return interaction.channelId === ADMIN_COMMAND_CHANNEL_ID
-    && hasAdminRole;
+    && (hasAdminRole || interaction.memberPermissions?.has(PermissionFlagsBits.Administrator));
 }
 
 function canUseRecruitmentDebug(interaction) {
@@ -5365,7 +5306,9 @@ function adminWebAuthorized(request) {
   const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
   const separator = decoded.indexOf(':');
   if (separator < 0) return false;
-  return decoded.slice(separator + 1) === ADMIN_WEB_PASSWORD;
+  const candidate=Buffer.from(decoded.slice(separator+1));
+  const expected=Buffer.from(ADMIN_WEB_PASSWORD);
+  return candidate.length===expected.length && crypto.timingSafeEqual(candidate,expected);
 }
 
 function sendAdminWeb(response, status, body, headers = {}) {
@@ -5675,7 +5618,7 @@ function botStatusSummary() {
   return [
     ['Bot稼働', client.isReady() ? '稼働中' : '停止中'],
     ['Discord接続', client.ws?.status === 0 ? '接続中' : `状態 ${client.ws?.status ?? '-'}`],
-    ['登録コマンド数', String(commands.length + musicCommands.length)],
+    ['登録コマンド数', String(commands.length)],
     ['現在のBot Ver', `Ver ${store.data.botVersion || DEFAULT_BOT_VERSION}`],
     ['音楽再生中', playingMusic ? '再生中' : '停止中'],
     ['開いている募集数', `${openRecruitments}件`],
@@ -6241,6 +6184,12 @@ async function startAdminWeb() {
   fs.mkdirSync(MUSIC_MP3_DIR, { recursive: true });
   adminWebServer = http.createServer(async (request, response) => {
     try {
+      response.setHeader('X-Frame-Options','DENY');
+      response.setHeader('X-Content-Type-Options','nosniff');
+      if(!['127.0.0.1:18300','localhost:18300','127.0.0.1:3000'].includes(request.headers.host) ||
+        (request.method==='POST'&&request.headers.origin!=='http://'+request.headers.host)){
+        response.writeHead(403);response.end('Forbidden');return;
+      }
       if (!adminWebAuthorized(request)) {
         response.writeHead(401, {
           'www-authenticate': 'Basic realm="vase-bot-admin"',
@@ -6398,7 +6347,7 @@ async function startAdminWeb() {
         if (!/^\d{15,25}$/.test(channelId)) throw new Error('チャンネルIDが不正です。');
         if (!content) throw new Error('本文を入力してください。');
         const channel = await client.channels.fetch(channelId);
-        if (!channel?.isTextBased()) throw new Error('送信先チャンネルが見つかりません。');
+        if (!channel?.isTextBased()||channel.guildId!==PRIMARY_GUILD_ID) throw new Error('新サーバー内のチャンネルを指定してください。');
         await channel.send({ content, allowedMentions: { parse: ['users', 'roles', 'everyone'] } });
         await appendAuditLog({
           action: '指定チャンネル送信',
@@ -6433,8 +6382,12 @@ async function startAdminWeb() {
       sendAdminWeb(response, 500, adminWebPage(error.message || 'エラーが発生しました。'));
     }
   });
-  adminWebServer.listen(ADMIN_WEB_PORT, '0.0.0.0', () => {
+  await new Promise((resolve,reject)=>{
+    adminWebServer.once('error',reject);
+    adminWebServer.listen(ADMIN_WEB_PORT, '127.0.0.1', () => {
+    resolve();
     console.log(`管理Webサイトを起動しました: port=${ADMIN_WEB_PORT}`);
+    });
   });
 }
 
@@ -6556,6 +6509,9 @@ async function handleRecruitmentTimeMode(interaction) {
 
 async function handleRecruitmentForm(interaction) {
   const [, gameKey, timeMode = 'free', mode = 'normal'] = interaction.customId.split(':');
+  if(gameKey==='everyone'&&!canUseRecruitmentDebug(interaction)){
+    return interaction.reply({content:'全員への通知は運営専用です。ゲーム別の募集を選んでください。',flags:MessageFlags.Ephemeral});
+  }
   const debug = mode === 'debug';
   const capacityText = interaction.fields.getTextInputValue('capacity').trim();
   const capacity = capacityText ? Number(capacityText) : null;
@@ -6682,6 +6638,9 @@ async function handleRecruitmentForm(interaction) {
 
 async function handleEmergencyRecruitmentForm(interaction) {
   const [, gameKey] = interaction.customId.split(':');
+  if(gameKey==='everyone'&&!canUseRecruitmentDebug(interaction)){
+    return interaction.reply({content:'全員への通知は運営専用です。ゲーム別の募集を選んでください。',flags:MessageFlags.Ephemeral});
+  }
   if (!GAMES[gameKey]) {
     await interaction.reply({ content: 'ゲーム・イベントを確認できませんでした。もう一度 `/緊急募集` から作成してください。', flags: MessageFlags.Ephemeral });
     return;
@@ -7390,7 +7349,7 @@ async function ensureMemberRole(member) {
   if (member.user.bot || member.pending || member.roles.cache.has(MEMBER_ROLE_ID)) return false;
   const memberRole = member.guild.roles.cache.get(MEMBER_ROLE_ID)
     || await member.guild.roles.fetch(MEMBER_ROLE_ID).catch(() => null);
-  if (!memberRole) return false;
+  if (!memberRole || memberRole.permissions.bitfield!==0n) return false;
   const botMember = member.guild.members.me || await member.guild.members.fetchMe();
   if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
     throw new Error('Botに「ロールの管理」権限がありません。');
@@ -7422,14 +7381,7 @@ async function syncMemberRoles(guild) {
 client.once('clientReady', async () => {
   console.log(`${client.user.tag} としてログインしました。`);
   setBotVersionPresence();
-  syncBotProfileDescription().catch((error) =>
-    console.error('BOTプロフィール説明の同期に失敗しました:', error.message));
-  startAdminWeb().catch((error) => console.error('管理Webサイトの起動に失敗しました:', error.message));
-  try {
-    await registerCommands();
-  } catch (error) {
-    console.error('コマンド登録に失敗しました:', error);
-  }
+  try { await registerCommands(); } catch(e){console.error(e.message);process.exit(1)}
   for (const guild of client.guilds.cache.values()) {
     if (!isPrimaryGuild(guild.id)) continue;
     syncMemberRoles(guild).catch((error) =>
@@ -7459,8 +7411,33 @@ client.once('clientReady', async () => {
 });
 
 client.on('interactionCreate', async (interaction) => {
+  if(!isPrimaryGuild(interaction.guildId)){
+    if(interaction.guildId!==legacyMusicGuild)return;
+    const musicOnly=interaction.isChatInputCommand()&&isMusicCommandName(interaction.commandName);
+    const musicMenu=interaction.isStringSelectMenu()&&interaction.customId.startsWith('music-setting:');
+    if(!musicOnly&&!musicMenu)return;
+  }
   try {
     if (interaction.isChatInputCommand()) {
+      if(interaction.commandName==='通知ロール'){
+        const key=interaction.options.getString('ゲーム',true);
+        if(!Object.hasOwn(names,key))throw Error('対象外');
+        const role=await getNotificationRole(interaction.guild,key);
+        if(!role.editable||role.permissions.bitfield!==0n||role.id===cfg.admin)throw Error('ロール権限を確認してください');
+        const member=interaction.member;
+        const remove=member.roles.cache.has(role.id);
+        await member.roles[remove?'remove':'add'](role);
+        return await interaction.reply({content:names[key]+(remove?' の通知を解除したよ':' の通知をオンにしたよ'),flags:MessageFlags.Ephemeral});
+      }
+      if(interaction.commandName==='読み上げ'){
+        if(!Object.values(LISTEN_ONLY_PAIRS).includes(interaction.channelId)||interaction.member.voice.channelId!==cfg.free||interaction.channelId!==cfg.listen1||getVoiceConnection(interaction.guildId))
+          return await interaction.reply({content:'フリーチャット①に入り、聞き専-1で使ってね。音楽再生中は使えません。',flags:MessageFlags.Ephemeral});
+        await interaction.deferReply();return await handleTts(interaction);
+      }
+      if(interaction.commandName==='読み上げ終了')return await handleTtsStop(interaction);
+      if(interaction.commandName==='読み上げ設定')return await handleTtsSettings(interaction);
+      if(interaction.commandName==='読み上げ辞書登録'&&interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild))return await handleTtsDictionary(interaction);
+      if(ttsSessions.has(interaction.guildId)&&['play','playmp3'].includes(interaction.commandName))return await interaction.reply({content:'先に読み上げを終了してください。',flags:MessageFlags.Ephemeral});
       if (isMusicCommandName(interaction.commandName)) {
         if (interaction.commandName === 'play') await handleMusicPlay(interaction);
         else if (interaction.commandName === 'playmp3') await handleMusicPlayMp3(interaction);
@@ -7613,6 +7590,7 @@ client.on('threadCreate', async (thread) => {
 });
 
 client.on('voiceStateUpdate', async (oldState, newState) => {
+  if(!isPrimaryGuild(oldState.guild.id)&&oldState.guild.id!==legacyMusicGuild)return;
   if (oldState.id === client.user?.id) return;
   try {
     if (oldState.channelId !== newState.channelId) {
@@ -7691,6 +7669,11 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
 client.on('messageCreate', async (message) => {
   if (!message.guild || message.author.bot) return;
   if (!isPrimaryGuild(message.guild.id)) return;
+  const t=ttsSessions.get(message.guild.id);
+  if(t && t.textChannelId===message.channelId && message.member?.voice.channelId===t.voiceChannelId && t.queue.length<20){
+    const text=normalizeTtsText(message);
+    if(text){t.queue.push({userId:message.author.id,text});await playNextTts(message.guild.id)}
+  }
   if (message.channelId === SUPPORT_CENTER_CHANNEL_ID) {
     await sendSupportNotification(message.guild, {
       author: message.author,
@@ -7704,11 +7687,11 @@ client.on('messageCreate', async (message) => {
 
 client.on('error', (error) => console.error('Discordクライアントエラー:', error));
 
-process.on('SIGTERM', () => client.destroy());
+process.on('SIGTERM', () => { adminWebServer?.close(); client.destroy(); setTimeout(()=>process.exit(0),1500).unref(); });
 process.on('SIGINT', () => client.destroy());
 
 async function start() {
-  if (!TOKEN || !CLIENT_ID) {
+  if (!TOKEN || CLIENT_ID!=='1518923738047975466') {
     throw new Error('DISCORD_TOKEN と CLIENT_ID を環境変数に設定してください。');
   }
   await client.login(TOKEN);
@@ -7722,6 +7705,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  startAdminWeb,
   GAMES,
   FORTUNE_CATEGORIES,
   STATUS,
