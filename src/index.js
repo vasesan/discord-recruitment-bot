@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
-const { planFreeChat } = require('./free-chat');
+const { planFreeChat, nameFromBase } = require('./free-chat');
 const { Readable } = require('node:stream');
 const sharp = require('sharp');
 
@@ -81,7 +81,8 @@ const SUPPORT_ADMINS=cfg.supportAdmins||[];
 const TANABATA_AUTHOR_NOTIFY_USER_ID=cfg.owner,PRIVATE_ROOM_CREATE_VOICE_CHANNEL_ID=cfg.room;
 const TANABATA_TEST_CHANNEL_ID=cfg.staff;
 // 手動構成ではフリーチャット1〜3と聞き専1〜3を順に対応させる
-const FREE_CHAT_SLOTS=MANUAL_MODE?[cfg.free1,cfg.free2,cfg.free3].filter(Boolean):[cfg.free].filter(Boolean);
+// 手動構成ではフリーチャット1だけが常設。2・3（運営者が作った最初のもの）は Bot 管理に引き取る
+const FREE_CHAT_SLOTS=MANUAL_MODE?[cfg.free1].filter(Boolean):[cfg.free].filter(Boolean);
 const LISTEN_ONLY_PAIRS=MANUAL_MODE
   ?Object.fromEntries([[cfg.free1,cfg.listen1],[cfg.free2,cfg.listen2],[cfg.free3,cfg.listen3]].filter(([v,t])=>v&&t))
   :{[cfg.free]:cfg.listen1,second:cfg.listen2,third:cfg.listen3};
@@ -775,7 +776,7 @@ function parseFreeChatDisplayIndex(name) {
 function isManagedFreeChatVoiceChannel(channel) {
   if (MANUAL_MODE) {
     return channel?.type === ChannelType.GuildVoice
-      && (FREE_CHAT_SLOTS.includes(channel.id) || Boolean(store.data.managedFree?.[channel.id]));
+      && (FREE_CHAT_SLOTS.includes(channel.id) || channel.id === cfg.free2 || channel.id === cfg.free3 || Boolean(store.data.managedFree?.[channel.id]));
   }
   return channel?.type === ChannelType.GuildVoice
     && (
@@ -919,53 +920,68 @@ async function syncFreeChatVoiceChannels(guild) {
   return { anyActive, activeByDisplayIndex };
 }
 
-// 手動構成: 常設VCは触らず、Bot が作った追加VCだけ作成・改名・削除する。聞き専 n は VC n 使用中だけ表示。
+// 手動構成: フリーチャット1（常設）は触らない。2以降は Bot が人の増減に合わせて作成・改名・削除する。
+// 聞き専2・3は、フリーチャット2・3に人がいる間だけ全員に表示し、それ以外はプライベート（内容は残る）。
 async function syncManualFreeChat(guild) {
-  if (!manualVerified || !FREE_CHAT_SLOTS.length || ['free1', 'free2', 'free3'].some((key) => manualDisabled.has(key))) return;
+  if (!manualVerified || !cfg.free1 || manualDisabled.has('free1')) return;
   await guild.channels.fetch().catch(() => null);
   const humans = (channel) => Boolean(channel?.members?.some((member) => !member.user.bot));
-  const slotChannels = FREE_CHAT_SLOTS.map((id) => guild.channels.cache.get(id));
-  if (slotChannels.some((channel) => !channel?.isVoiceBased?.())) return;
-  const base = slotChannels[0];
+  const base = guild.channels.cache.get(cfg.free1);
+  if (!base?.isVoiceBased?.()) return;
+  store.data.managedFree ||= {};
+  // 運営者が最初に作った2・3は Bot 管理に引き取る（空いたら削除される）
+  for (const key of ['free2', 'free3']) {
+    const id = cfg[key];
+    if (id && !manualDisabled.has(key) && guild.channels.cache.get(id)?.type === ChannelType.GuildVoice) store.data.managedFree[id] = true;
+  }
+  for (const id of Object.keys(store.data.managedFree)) {
+    if (!guild.channels.cache.has(id) || id === base.id) delete store.data.managedFree[id];
+  }
   const extras = guild.channels.cache
-    .filter((channel) => channel.type === ChannelType.GuildVoice && store.data.managedFree?.[channel.id] && !FREE_CHAT_SLOTS.includes(channel.id))
+    .filter((channel) => channel.type === ChannelType.GuildVoice && store.data.managedFree[channel.id])
     .sort((a, b) => a.rawPosition - b.rawPosition)
     .map((channel) => ({ id: channel.id, name: channel.name, active: humans(channel), channel }));
-  for (const id of Object.keys(store.data.managedFree || {})) {
-    if (!guild.channels.cache.has(id)) delete store.data.managedFree[id];
-  }
-  const plan = planFreeChat({
-    slots: slotChannels.map((channel) => ({ id: channel.id, active: humans(channel) })),
-    extras,
-    displayName: freeChatDisplayName,
-  });
+  const plan = planFreeChat({ base: { active: humans(base) }, extras, displayName: nameFromBase(base.name) });
   for (const id of plan.remove) {
-    if (!store.data.managedFree?.[id] || FREE_CHAT_SLOTS.includes(id)) continue;
-    await guild.channels.cache.get(id)?.delete('空になった追加フリーチャットVCを削除')
+    if (!store.data.managedFree[id] || id === base.id) continue;
+    await guild.channels.cache.get(id)?.delete('空になったフリーチャットVCを削除')
       .then(() => { delete store.data.managedFree[id]; })
-      .catch((error) => console.error(`追加フリーチャットVC ${id} の削除に失敗しました:`, error.message));
+      .catch((error) => console.error(`フリーチャットVC ${id} の削除に失敗しました:`, error.message));
   }
   for (const { id, name } of plan.rename) {
-    if (!store.data.managedFree?.[id]) continue;
-    await guild.channels.cache.get(id)?.setName(name, '追加フリーチャットVCを前詰め')
-      .catch((error) => console.error(`追加フリーチャットVC ${id} の名前変更に失敗しました:`, error.message));
+    if (!store.data.managedFree[id] || id === base.id) continue;
+    await guild.channels.cache.get(id)?.setName(name, 'フリーチャットVCを前詰め')
+      .catch((error) => console.error(`フリーチャットVC ${id} の名前変更に失敗しました:`, error.message));
   }
   if (plan.create) {
     const created = await guild.channels.create({ ...cloneFreeChatVoiceOptions(base, plan.create), parent: base.parentId })
-      .catch((error) => { console.error(`追加フリーチャットVC ${plan.create} の作成に失敗しました:`, error.message); return null; });
+      .catch((error) => { console.error(`フリーチャットVC ${plan.create} の作成に失敗しました:`, error.message); return null; });
     if (created) {
-      store.data.managedFree ||= {}; store.data.managedFree[created.id] = true;
-      const last = slotChannels.concat(extras.map((extra) => extra.channel)).reduce((a, b) => (b.rawPosition > a.rawPosition ? b : a));
+      store.data.managedFree[created.id] = true;
+      const last = [base, ...extras.filter((extra) => !plan.remove.includes(extra.id)).map((extra) => extra.channel)]
+        .reduce((a, b) => (b.rawPosition > a.rawPosition ? b : a));
       await created.setPosition(last.rawPosition + 1).catch(() => {});
     }
   }
   await store.save();
-  const pairs = [[cfg.listen1, 'listen1'], [cfg.listen2, 'listen2'], [cfg.listen3, 'listen3']];
-  for (const [index, [textChannelId, key]] of pairs.entries()) {
-    // 聞き専1は運営者の設定のまま。2・3は対応VCの使用中だけ全員へ表示し、空いたら元の権限へ戻す。
-    if (index === 0 || !textChannelId || manualDisabled.has(key) || !FREE_CHAT_SLOTS[index]) continue;
-    await setListenOnlyChannelVisibility(guild, textChannelId, Boolean(plan.activeBySlot[index + 1]));
+  for (const [index, key] of [[2, 'listen2'], [3, 'listen3']]) {
+    if (!cfg[key] || manualDisabled.has(key)) continue;
+    await setListenOnlyPrivate(guild, cfg[key], Boolean(plan.activeByIndex[index]));
   }
+}
+
+// 聞き専を全員に表示（visible）またはプライベート（@everyone の閲覧を拒否）にする。変化が無ければ何もしない。
+async function setListenOnlyPrivate(guild, channelId, visible) {
+  const channel = guild.channels.cache.get(channelId) || await guild.channels.fetch(channelId).catch(() => null);
+  if (!channel?.permissionOverwrites) return false;
+  const everyoneId = guild.roles.everyone.id;
+  const overwrite = channel.permissionOverwrites.cache.get(everyoneId);
+  const view = PermissionFlagsBits.ViewChannel;
+  if (visible ? overwrite?.allow?.has?.(view) : overwrite?.deny?.has?.(view)) return false;
+  await channel.permissionOverwrites.edit(everyoneId, visible
+    ? { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }
+    : { ViewChannel: false }, { reason: visible ? 'フリーチャット使用中のため聞き専を表示' : 'フリーチャットが空いたため聞き専をプライベートに' });
+  return true;
 }
 
 async function syncListenOnlyChannels(guild) {

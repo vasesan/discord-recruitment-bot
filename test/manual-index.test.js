@@ -12,7 +12,7 @@ process.env.DATA_FILE = path.join(dir, 'state.json');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Collection, ChannelType: T, PermissionsBitField, PermissionFlagsBits: P } = require('discord.js');
+const { Collection, ChannelType: T, PermissionsBitField, PermissionFlagsBits: P, PermissionFlagsBits } = require('discord.js');
 const bot = require('../src/index');
 
 function world() {
@@ -27,7 +27,13 @@ function world() {
       isVoiceBased: () => type === T.GuildVoice, isTextBased: () => type !== T.GuildVoice,
       permissionOverwrites: {
         cache: new Collection(),
-        edit: async (...a) => { writes.push(['overwrite.edit', cid, ...a]); },
+        edit: async (target, perms, ...a) => {
+          writes.push(['overwrite.edit', cid, target, perms, ...a]);
+          const view = PermissionFlagsBits.ViewChannel;
+          const allow = new PermissionsBitField(perms.ViewChannel === true ? view : 0n);
+          const deny = new PermissionsBitField(perms.ViewChannel === false ? view : 0n);
+          ch.permissionOverwrites.cache.set(target, { id: target, allow, deny });
+        },
         delete: async (...a) => { writes.push(['overwrite.delete', cid, ...a]); },
         set: async (...a) => { writes.push(['overwrite.set', cid]); },
       },
@@ -53,13 +59,14 @@ function world() {
   return { guild, writes, channels, join: (key, uid) => channels.get(C[key]).members.set(...human(uid)), leaveAll: () => channels.forEach((c) => c.members.clear()) };
 }
 
-const slotIds = [C.free1, C.free2, C.free3, C.listen1];
-const touchesUserChannel = (writes) => writes.some(([kind, cid]) => kind !== 'create' && slotIds.includes(cid));
+const untouchable = [C.free1, C.listen1];
+const touches = (writes, ids) => writes.some(([kind, cid]) => kind !== 'create' && ids.includes(cid));
+const kinds = (writes, kind) => writes.filter(([k]) => k === kind);
 
 test('検証前はすべての手動構成機能が止まっている（fail closed）', async () => {
   assert.equal(bot.featureEnabled('member'), false);
   const w = world();
-  w.join('free1', 'u1'); w.join('free2', 'u2'); w.join('free3', 'u3');
+  w.join('free1', 'u1');
   await bot.syncListenOnlyChannels(w.guild);
   assert.deepEqual(w.writes, []);
 });
@@ -79,43 +86,58 @@ test('募集用VCが未設定なら限定VCボタンは押せない', () => {
   assert.equal(voice.disabled, true);
 });
 
-test('フリーチャット: 全部空なら書き込みなし', async () => {
+test('フリーチャット: 空いている2・3は削除、聞き専2・3はプライベート。1と聞き専1には触れない', async () => {
   bot.__setManualVerified([]);
   const w = world();
   await bot.syncListenOnlyChannels(w.guild);
-  assert.deepEqual(w.writes, []);
-});
-
-test('フリーチャット: 3つ使用中で追加VCを作り、空いたら追加VCだけ削除。常設VCと聞き専1には触れない', async () => {
-  bot.__setManualVerified([]);
-  const w = world();
-  w.join('free1', 'u1'); w.join('free2', 'u2'); w.join('free3', 'u3');
-  await bot.syncListenOnlyChannels(w.guild);
-  const created = w.writes.filter(([k]) => k === 'create');
-  assert.equal(created.length, 1);
-  assert.equal(created[0][2], 'cat');
-  assert(w.writes.some(([k, cid]) => k === 'overwrite.edit' && cid === C.listen2));
-  assert(w.writes.some(([k, cid]) => k === 'overwrite.edit' && cid === C.listen3));
-  assert(!touchesUserChannel(w.writes));
-
+  assert.deepEqual(kinds(w.writes, 'delete').map(([, cid]) => cid).sort(), [C.free2, C.free3].sort());
+  assert.equal(kinds(w.writes, 'create').length, 0);
+  for (const id of [C.listen2, C.listen3]) {
+    const edit = w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === id);
+    assert.deepEqual(edit[3], { ViewChannel: false });
+  }
+  assert(!touches(w.writes, untouchable));
   w.writes.length = 0;
   await bot.syncListenOnlyChannels(w.guild);
-  assert.equal(w.writes.filter(([k]) => k === 'create').length, 0, '二重に作らない');
+  assert.deepEqual(w.writes, [], '変化が無ければ書き込まない');
+});
+
+test('フリーチャット: 人が入るたびに次のVCを作り、聞き専2は2に人がいる間だけ表示', async () => {
+  bot.__setManualVerified([]);
+  const w = world();
+  await bot.syncListenOnlyChannels(w.guild);
+  w.writes.length = 0;
+
+  w.join('free1', 'u1');
+  await bot.syncListenOnlyChannels(w.guild);
+  const first = kinds(w.writes, 'create');
+  assert.equal(first.length, 1);
+  assert.equal(first[0][1], 'ch-' + C.free1 + '-2');
+  assert.equal(first[0][2], 'cat');
+  assert(!w.writes.some(([k, cid]) => k === 'overwrite.edit' && cid === C.listen2), '2が空なら聞き専2はプライベートのまま');
+
+  const vc2 = [...w.channels.values()].find((c) => c.name === 'ch-' + C.free1 + '-2');
+  vc2.members.set('u2', { id: 'u2', user: { bot: false } });
+  w.writes.length = 0;
+  await bot.syncListenOnlyChannels(w.guild);
+  assert.equal(kinds(w.writes, 'create')[0][1], 'ch-' + C.free1 + '-3');
+  const show = w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === C.listen2);
+  assert.equal(show[3].ViewChannel, true);
+  assert(!touches(w.writes, untouchable));
 
   w.writes.length = 0;
   w.leaveAll();
   await bot.syncListenOnlyChannels(w.guild);
-  const deleted = w.writes.filter(([k]) => k === 'delete').map(([, cid]) => cid);
-  assert.equal(deleted.length, 1);
-  assert(!slotIds.includes(deleted[0]));
-  assert(!touchesUserChannel(w.writes));
-  assert(w.writes.some(([k, cid]) => k === 'overwrite.delete' && cid === C.listen2), '聞き専2を元の権限へ戻す');
+  assert.equal(kinds(w.writes, 'delete').length, 2);
+  assert(!kinds(w.writes, 'delete').some(([, cid]) => cid === C.free1));
+  assert.deepEqual(w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === C.listen2)[3], { ViewChannel: false });
+  assert(!touches(w.writes, untouchable));
 });
 
-test('フリーチャット: 検証で止めた場合は何もしない', async () => {
-  bot.__setManualVerified(['free2']);
+test('フリーチャット: 1が検証で止まっていれば何もしない', async () => {
+  bot.__setManualVerified(['free1']);
   const w = world();
-  w.join('free1', 'u1'); w.join('free2', 'u2'); w.join('free3', 'u3');
+  w.join('free1', 'u1');
   await bot.syncListenOnlyChannels(w.guild);
   assert.deepEqual(w.writes, []);
 });

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Collection, ChannelType: T, PermissionsBitField, PermissionFlagsBits: P } = require('discord.js');
 const { parse, verify, dangerousPermissions } = require('../src/manual-config');
-const { planFreeChat } = require('../src/free-chat');
+const { planFreeChat, nameFromBase } = require('../src/free-chat');
 
 const G = '100000000000000001', BOT = '1518923738047975466';
 const id = (n) => String(200000000000000000n + BigInt(n));
@@ -104,34 +104,57 @@ test('危険な権限の判定', () => {
 });
 
 const name = (i) => 'VC-' + i;
-test('フリーチャット計画: 全部空なら何もしない', () => {
-  const plan = planFreeChat({ slots: [{ id: 'a', active: false }, { id: 'b', active: false }, { id: 'c', active: false }], extras: [], displayName: name });
+test('フリーチャット計画: 全部空なら何もしない（2以降は作らない）', () => {
+  const plan = planFreeChat({ base: { active: false }, extras: [], displayName: name });
   assert.deepEqual([plan.remove, plan.rename, plan.create], [[], [], null]);
 });
 
-test('フリーチャット計画: 常設3つが使用中なら④を1つ作る', () => {
-  const plan = planFreeChat({ slots: [{ id: 'a', active: true }, { id: 'b', active: true }, { id: 'c', active: true }], extras: [], displayName: name });
+test('フリーチャット計画: 1に人が入ったら2を作る', () => {
+  const plan = planFreeChat({ base: { active: true }, extras: [], displayName: name });
+  assert.equal(plan.create, 'VC-2');
+});
+
+test('フリーチャット計画: 使用中が増えるたびに次を1つ用意する', () => {
+  const plan = planFreeChat({ base: { active: true }, extras: [{ id: 'x', name: 'VC-2', active: true }, { id: 'y', name: 'VC-3', active: true }], displayName: name });
   assert.equal(plan.create, 'VC-4');
-  assert.deepEqual(plan.activeBySlot, { 1: true, 2: true, 3: true });
+  assert.deepEqual(plan.activeByIndex, { 1: true, 2: true, 3: true });
 });
 
-test('フリーチャット計画: 常設に空きができたら空の追加VCを削除、使用中の追加VCは残して前詰め', () => {
+test('フリーチャット計画: 空いた2・3は削除し、使用中を前詰め', () => {
   const plan = planFreeChat({
-    slots: [{ id: 'a', active: true }, { id: 'b', active: false }, { id: 'c', active: true }],
-    extras: [{ id: 'x', name: 'VC-4', active: false }, { id: 'y', name: 'VC-5', active: true }],
+    base: { active: true },
+    extras: [{ id: 'x', name: 'VC-2', active: false }, { id: 'y', name: 'VC-3', active: true }, { id: 'z', name: 'VC-4', active: false }],
     displayName: name,
   });
-  assert.deepEqual(plan.remove, ['x']);
-  assert.deepEqual(plan.rename, [{ id: 'y', name: 'VC-4' }]);
-  assert.equal(plan.create, null);
-});
-
-test('フリーチャット計画: 空きの追加VCが既にあれば作らない', () => {
-  const plan = planFreeChat({
-    slots: [{ id: 'a', active: true }, { id: 'b', active: true }, { id: 'c', active: true }],
-    extras: [{ id: 'x', name: 'VC-4', active: false }, { id: 'z', name: 'VC-5', active: false }],
-    displayName: name,
-  });
-  assert.equal(plan.create, null);
+  assert.deepEqual(plan.rename, [{ id: 'y', name: 'VC-2' }, { id: 'x', name: 'VC-3' }]);
   assert.deepEqual(plan.remove, ['z']);
+  assert.equal(plan.create, null);
+  assert.deepEqual(plan.activeByIndex, { 1: true, 2: true });
+});
+
+test('フリーチャット計画: 1が空なら空きの追加VCはすべて削除', () => {
+  const plan = planFreeChat({ base: { active: false }, extras: [{ id: 'x', name: 'VC-2', active: false }, { id: 'y', name: 'VC-3', active: true }], displayName: name });
+  assert.deepEqual(plan.remove, ['x']);
+  assert.equal(plan.create, null);
+});
+
+test('フリーチャット計画: 上限で止める', () => {
+  const extras = Array.from({ length: 4 }, (_, i) => ({ id: 'e' + i, name: 'VC-' + (i + 2), active: true }));
+  const plan = planFreeChat({ base: { active: true }, extras, displayName: name, max: 5 });
+  assert.equal(plan.create, null);
+});
+
+test('フリーチャットの名前は1の名前に合わせる', () => {
+  assert.equal(nameFromBase('フリーチャット1')(2), 'フリーチャット2');
+  assert.equal(nameFromBase('フリーチャット📞-①')(3), 'フリーチャット📞-③');
+  assert.equal(nameFromBase('フリーチャット１')(2), 'フリーチャット２');
+  assert.equal(nameFromBase('雑談')(2), '雑談-2');
+  assert.equal(nameFromBase('VC11')(2), 'VC11-2');
+});
+
+test('手動構成の検証: 削除済みのフリーチャット2・3は問題にしない', async () => {
+  const cfg = parse(raw());
+  const { guild } = guildMock(cfg, { channelOverrides: { free2: null, free3: null } });
+  const result = await verify(guild, cfg);
+  assert.deepEqual(result.problems, []);
 });

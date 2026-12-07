@@ -17,6 +17,7 @@ const CHANNEL_KINDS = {
   listen1: [T.GuildText], listen2: [T.GuildText], listen3: [T.GuildText],
   room: [T.GuildVoice], limited: [T.GuildVoice], extra1: [T.GuildVoice], extra2: [T.GuildVoice],
 };
+const OPTIONAL_CHANNELS = ['free2', 'free3'];
 const ROLE_KEYS = ['member', 'admin', 'valorant', 'r6s', 'mahjong', 'splatoon', 'minecraft', 'overwatch', 'apex', 'madamis', 'other', 'drinking'];
 // Bot が人に付けるロール。危険な権限が付いていたら付与しない。
 const GRANTABLE_ROLE_KEYS = ROLE_KEYS.filter((key) => key !== 'admin');
@@ -85,7 +86,8 @@ async function verify(guild, cfg) {
   for (const [key, kinds] of Object.entries(CHANNEL_KINDS)) {
     if (!cfg[key]) continue;
     const channel = guild.channels.cache.get(cfg[key]);
-    if (!channel) { add(key, `チャンネル ${cfg[key]} が見つかりません`); continue; }
+    // フリーチャット2・3は Bot が空いたときに削除するので、無くても問題にしない
+    if (!channel) { if (!OPTIONAL_CHANNELS.includes(key)) add(key, `チャンネル ${cfg[key]} が見つかりません`); continue; }
     if (!kinds.includes(channel.type)) add(key, `チャンネル ${cfg[key]} の種類が用途と合いません`);
   }
   if (cfg.support) {
