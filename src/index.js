@@ -1863,6 +1863,7 @@ async function checkYoutubePlayableWithFallback(url) {
 }
 
 async function resolveYoutubeAudioInfoWithFallback(url) {
+  const startedAt = Date.now();
   let result = null;
   let selectedClient = null;
   let lastStderr = '';
@@ -1913,6 +1914,7 @@ async function checkYoutubePlayableWithFallback(url) {
 }
 
 async function resolveYoutubeAudioInfoWithFallback(url) {
+  const startedAt = Date.now();
   let result = null;
   let selectedClient = null;
   let selectedCookieMode = null;
@@ -1950,7 +1952,7 @@ async function resolveYoutubeAudioInfoWithFallback(url) {
     if (lastStderr) console.error('yt-dlp音声URL解決に失敗しました:', lastStderr);
     throw new Error(ytDlpErrorMessage(lastStderr));
   }
-  console.log(`yt-dlp音声URL解決成功: player_client=${selectedClient} auth=${selectedCookieMode}`);
+  console.log(`yt-dlp音声URL解決成功: player_client=${selectedClient} auth=${selectedCookieMode} ${Date.now() - startedAt}ms ${ytdlp.command() === 'yt-dlp' ? 'system' : 'managed'}`);
   let data;
   try {
     data = JSON.parse(result.stdout);
