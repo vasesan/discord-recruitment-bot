@@ -2,7 +2,7 @@ process.env.MANUAL_CONFIG_FILE = require('node:path').join(__dirname, 'no-manual
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ButtonBuilder, ButtonStyle, ActionRowBuilder } = require('discord.js');
-const { supportResolvedContent, supportComponentsWithout } = require('../src/index');
+const { supportStatusContent, supportComponentsWithout } = require('../src/index');
 
 function notificationRows() {
   return [new ActionRowBuilder().addComponents(
@@ -23,7 +23,8 @@ test('サポート通知: 解決済み後はリンクだけ残る', () => {
 });
 
 test('サポート通知: 解決済みの文言（メンションなし・記号は無害化）', () => {
-  assert.equal(supportResolvedContent('さくくま'), '下記投稿はさくくまが解決済みです。');
-  assert.equal(supportResolvedContent('a*b'), '下記投稿はa\\*bが解決済みです。');
-  assert(!supportResolvedContent('@everyone').includes('<@'));
+  assert.equal(supportStatusContent('さくくま', '解決済み'), '下記投稿はさくくまが解決済みです。');
+  assert.equal(supportStatusContent('さくくま', '対応中'), '下記投稿はさくくまが対応中です。');
+  assert.equal(supportStatusContent('a*b', '解決済み'), '下記投稿はa\\*bが解決済みです。');
+  assert(!supportStatusContent('@everyone', '対応中').includes('<@'));
 });
