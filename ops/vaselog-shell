@@ -1,0 +1,24 @@
+#!/bin/sh
+set -f
+set -- $SSH_ORIGINAL_COMMAND
+case "$1" in
+  logs)
+    n=${2:-100}
+    case "$n" in ''|*[!0-9]*) n=100;; esac
+    [ "$n" -gt 3000 ] && n=3000
+    exec journalctl -u vasebot.service -u vasebot-update.service -n "$n" --no-pager -o short-iso ;;
+  status)
+    exec systemctl status --no-pager -n 0 vasebot.service vasebot-update.timer vasebot-update.service ;;
+  version)
+    readlink -f /opt/vasebot/current
+    [ -f /opt/vasebot/failed ] && echo "failed: $(cat /opt/vasebot/failed)"
+    exit 0 ;;
+  tools)
+    /opt/vasebot/runtime/yt-dlp --version
+    /opt/vasebot/runtime/node --version
+    ffmpeg -version | head -n 1
+    exit 0 ;;
+  *)
+    echo "allowed: logs [N] | status | version | tools"
+    exit 1 ;;
+esac
