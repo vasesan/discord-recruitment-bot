@@ -77,7 +77,6 @@ function questionPayload(answers = '') {
   const embed = new EmbedBuilder()
     .setTitle(`MBTI簡易診断 ${i + 1} / ${QUESTIONS.length}`)
     .setDescription(`**${q.text}**\n\n${'■'.repeat(filled)}${'□'.repeat(10 - filled)}`)
-    .setFooter({ text: 'オリジナル質問による簡易診断です（公式のMBTIではありません）' })
     .setColor(0x5865f2);
   const row = new ActionRowBuilder().addComponents(SCALE.map((s, idx) =>
     new ButtonBuilder().setCustomId(`${PREFIX}a:${answers}:${idx}`).setLabel(s.label).setStyle(s.style)));
