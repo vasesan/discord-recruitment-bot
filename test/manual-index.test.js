@@ -214,3 +214,30 @@ test('メンバーロール: 通常の権限なら付与、危険な権限・停
   assert.equal(await bot.ensureMemberRole(t.m), false);
   assert.deepEqual(t.added, []);
 });
+
+test('MBTIロール: 同名の安全なロールは使い、無いものだけ権限なしで作る（2回目は作らない）', async () => {
+  const { Collection: Col } = require('discord.js');
+  const mk = (rid, name, position, perms = 0n) => ({ id: rid, name, position, managed: false, permissions: new PermissionsBitField(perms) });
+  const roles = new Col();
+  roles.set(id(500), mk(id(500), 'INTJ', 1));
+  roles.set(id(501), mk(id(501), 'ENFP', 2, P.Administrator)); // 危険な権限 → 使わない
+  const created = [];
+  let n = 600;
+  const guild = {
+    id: G,
+    members: { me: { roles: { highest: { position: 50 } } } },
+    roles: {
+      cache: roles,
+      fetch: async () => roles,
+      create: async (opts) => { created.push(opts); const r = mk(id(n++), opts.name, 1); roles.set(r.id, r); return r; },
+    },
+  };
+  await bot.ensureMbtiRoles(guild);
+  assert.equal(created.length, 15);
+  assert(created.every((o) => Array.isArray(o.permissions) && o.permissions.length === 0 && !o.mentionable && !o.hoist));
+  assert(created.some((o) => o.name === 'ENFP'));
+  assert(!created.some((o) => o.name === 'INTJ'));
+  assert.equal(bot.__store().data.mbtiRoles.INTJ, id(500));
+  await bot.ensureMbtiRoles(guild);
+  assert.equal(created.length, 15);
+});

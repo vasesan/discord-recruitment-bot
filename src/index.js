@@ -7529,6 +7529,33 @@ async function handleSupportResolve(interaction) {
   }).catch((error) => console.error('サポート通知を解決済みに更新できませんでした:', error.message));
 }
 
+// manual.json に無いMBTIロールは Bot が用意する（同名ロールがあれば使い、無ければ権限なしで作る）。
+// 作ったロールのIDは store.data.mbtiRoles に残し、次回からはそれを使う。
+async function ensureMbtiRoles(guild) {
+  if (!MANUAL_MODE) return { created: [] };
+  await guild.roles.fetch();
+  const saved = store.data.mbtiRoles || (store.data.mbtiRoles = {});
+  const me = guild.members.me || await guild.members.fetchMe();
+  const created = [];
+  for (const type of mbti.TYPES) {
+    const key = 'mbti' + type;
+    if (cfg[key]) continue;
+    const usable = (role) => role && !role.managed && !manualConfig.dangerousPermissions(role).length && role.position < me.roles.highest.position;
+    let role = guild.roles.cache.get(saved[type]);
+    if (!usable(role)) role = guild.roles.cache.find((r) => r.name === type && usable(r));
+    if (!role) {
+      role = await guild.roles.create({ name: type, permissions: [], hoist: false, mentionable: false, reason: 'MBTI診断の結果ロール' });
+      created.push(type);
+    }
+    saved[type] = role.id;
+    cfg[key] = role.id;
+    manualDisabled.delete(key);
+  }
+  await store.save();
+  if (created.length) console.log('MBTIロールを作成しました: ' + created.join(', '));
+  return { created };
+}
+
 async function handleMbtiButton(interaction) {
   const answers = mbti.parseCustomId(interaction.customId);
   if (!answers) return interaction.reply({ content: 'このボタンは使えません。もう一度 /mbti から始めてください。', flags: MessageFlags.Ephemeral });
@@ -7640,6 +7667,7 @@ client.once('clientReady', async () => {
     manualVerified = true;
     console.log(manualConfig.report(result));
     if (manualDisabled.has('guild')) { console.error('手動構成の検証に失敗したため終了します'); process.exit(1); }
+    await ensureMbtiRoles(guild).catch((error) => console.error('MBTIロールの準備に失敗しました:', error.message));
   }
   try { await registerCommands(); } catch(e){console.error(e.message);process.exit(1)}
   for (const guild of client.guilds.cache.values()) {
@@ -7978,6 +8006,7 @@ module.exports = {
   supportStatusContent,
   supportComponentsWithout,
   applyMbtiRole,
+  ensureMbtiRoles,
   __store: () => store,
   ensureMemberRole,
   syncMemberRoles,
