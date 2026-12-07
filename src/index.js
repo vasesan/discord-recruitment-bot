@@ -388,8 +388,16 @@ const adminChannelMessageCommand = new SlashCommandBuilder()
 
 const mbtiCommand = new SlashCommandBuilder()
   .setName('mbti')
-  .setDescription('MBTI診断（40問・5段階）を受けて、結果のロールをもらいます')
+  .setDescription('MBTI診断（50問・5段階）を受けて、結果のロールをもらいます')
   .setContexts(InteractionContextType.Guild);
+
+const mbtiShareChannelCommand = new SlashCommandBuilder()
+  .setName('mbti共有先')
+  .setDescription('MBTI診断の結果を共有するチャンネルを設定します')
+  .setContexts(InteractionContextType.Guild)
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+  .addChannelOption((option) => option.setName('チャンネル').setDescription('共有先のテキストチャンネル').setRequired(true)
+    .addChannelTypes(ChannelType.GuildText));
 
 const privateRoomCommand = new SlashCommandBuilder()
   .setName('部屋設定')
@@ -422,6 +430,7 @@ const commands = [
   adminChannelMessageCommand,
   privateRoomCommand,
   mbtiCommand,
+  mbtiShareChannelCommand,
   new SlashCommandBuilder().setName('通知ロール').setDescription('ゲーム別の募集通知を受け取る・解除する')
    .addStringOption(o=>o.setName('ゲーム').setDescription('通知の種類').setRequired(true).addChoices(...Object.entries(NOTIFY_ROLE_NAMES).map(([value,name])=>({name,value})))),
   ttsCommand,ttsStopCommand,ttsSettingsCommand,ttsDictionaryCommand.setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
@@ -7560,7 +7569,37 @@ async function handleMbtiButton(interaction) {
   if (answers.length < mbti.QUESTIONS.length) return interaction.update(mbti.questionPayload(answers));
   const result = mbti.score(answers);
   const note = await applyMbtiRole(interaction.member, result.type);
-  return interaction.update({ embeds: [mbti.resultEmbed(result, note)], components: [] });
+  return interaction.update(mbti.resultPayload(result, answers, note));
+}
+
+// 「結果をみんなに共有する」: 本人が押したときだけ共有チャンネルへ投稿する
+async function handleMbtiShare(interaction) {
+  const answers = mbti.parseShareId(interaction.customId);
+  if (!answers) return interaction.reply({ content: 'このボタンは使えません。もう一度 /mbti から始めてください。', flags: MessageFlags.Ephemeral });
+  const channelId = store.data.mbtiShareChannel;
+  const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : null;
+  if (!channel?.isTextBased()) return interaction.reply({ content: '共有先のチャンネルが設定されていません。管理者に連絡してください。', flags: MessageFlags.Ephemeral });
+  const result = mbti.score(answers);
+  const name = interaction.member?.displayName || interaction.user.username;
+  try {
+    await channel.send({ content: `<@${interaction.user.id}> さんがMBTI診断の結果を共有しました！`, embeds: [mbti.shareEmbed(result, name)], allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error('MBTI結果の共有に失敗しました:', error.message);
+    return interaction.reply({ content: '共有できませんでした。管理者に連絡してください。', flags: MessageFlags.Ephemeral });
+  }
+  return interaction.update({ content: `<#${channel.id}> に共有しました。`, components: [] });
+}
+
+async function handleMbtiShareChannel(interaction) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) return interaction.reply({ content: '管理者だけが使えます。', flags: MessageFlags.Ephemeral });
+  const channel = interaction.options.getChannel('チャンネル', true);
+  const perms = channel.permissionsFor?.(interaction.guild.members.me);
+  if (channel.type !== ChannelType.GuildText || !perms?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks])) {
+    return interaction.reply({ content: 'Botがそのチャンネルに埋め込みメッセージを送れません。テキストチャンネルとBotの権限を確認してください。', flags: MessageFlags.Ephemeral });
+  }
+  store.data.mbtiShareChannel = channel.id;
+  await store.save();
+  return interaction.reply({ content: `MBTI診断の共有先を <#${channel.id}> にしました。`, flags: MessageFlags.Ephemeral });
 }
 
 // 結果のタイプのロールを付け、ほかのMBTIロールは外す。ロールは運営が作ったものだけを使う。
@@ -7705,6 +7744,7 @@ client.on('interactionCreate', async (interaction) => {
   }
   try {
     if (interaction.isChatInputCommand()) {
+      if(interaction.commandName==='mbti共有先')return await handleMbtiShareChannel(interaction);
       if(interaction.commandName==='mbti'){
         return await interaction.reply({...mbti.questionPayload(''),flags:MessageFlags.Ephemeral});
       }
@@ -7824,6 +7864,8 @@ client.on('interactionCreate', async (interaction) => {
       await handleFullDmToggle(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith('recruit-cancel:')) {
       await handleCancelRecruitment(interaction);
+    } else if (interaction.isButton() && interaction.customId.startsWith(mbti.SHARE_PREFIX)) {
+      await handleMbtiShare(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith(mbti.PREFIX)) {
       await handleMbtiButton(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith('support-resolve:')) {
@@ -8002,6 +8044,7 @@ module.exports = {
   supportStatusContent,
   supportComponentsWithout,
   applyMbtiRole,
+  handleMbtiShare,
   ensureMbtiRoles,
   __store: () => store,
   ensureMemberRole,
