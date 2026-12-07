@@ -7463,6 +7463,9 @@ async function handleSupportStart(interaction) {
     details: thread.name,
   });
   await interaction.reply({ content: '担当者として対応開始にしました。投稿者へ通知しました。', flags: MessageFlags.Ephemeral });
+  // 通知から「対応開始」ボタンを消す
+  await interaction.message?.edit({ components: supportComponentsWithout(interaction.message.components, ['support-start:']), allowedMentions: { parse: [] } })
+    .catch((error) => console.error('サポート通知のボタンを更新できませんでした:', error.message));
 }
 
 async function handleSupportResolve(interaction) {
@@ -7503,6 +7506,30 @@ async function handleSupportResolve(interaction) {
     details: thread.name,
   });
   await interaction.reply({ content: 'サポート投稿を解決済みにし、ロック・クローズしました。', flags: MessageFlags.Ephemeral });
+  // 通知のメンションを消して「〇〇が解決済み」にし、操作ボタンを外す（投稿へのリンクは残す）
+  const resolverName = ticket?.assigneeName || interaction.member?.displayName || interaction.user.username;
+  await interaction.message?.edit({
+    content: supportResolvedContent(resolverName),
+    components: supportComponentsWithout(interaction.message.components, ['support-start:', 'support-resolve:']),
+    allowedMentions: { parse: [] },
+  }).catch((error) => console.error('サポート通知を解決済みに更新できませんでした:', error.message));
+}
+
+function supportResolvedContent(name) {
+  // 名前に含まれる Markdown 記号をそのまま表示する
+  const safe = String(name || '担当者').slice(0, 80).replace(/[\\*_~`|>@#]/g, (c) => '\\' + c);
+  return `下記投稿は${safe}が解決済みです。`;
+}
+
+// 通知メッセージのボタンから、指定した custom_id で始まるものを除く。空になった行は消す。
+function supportComponentsWithout(rows = [], prefixes = []) {
+  return rows
+    .map((row) => (row.components || []).filter((component) => {
+      const id = component.customId ?? component.custom_id ?? component.data?.custom_id;
+      return !(id && prefixes.some((prefix) => id.startsWith(prefix)));
+    }))
+    .filter((components) => components.length)
+    .map((components) => new ActionRowBuilder().addComponents(components.map((component) => ButtonBuilder.from(component))));
 }
 
 async function fetchThreadStarterMessage(thread) {
@@ -7897,6 +7924,8 @@ module.exports = {
   startAdminWeb,
   syncListenOnlyChannels,
   importLegacyFortunes,
+  supportResolvedContent,
+  supportComponentsWithout,
   __store: () => store,
   ensureMemberRole,
   syncMemberRoles,
