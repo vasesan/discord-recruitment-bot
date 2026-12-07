@@ -58,6 +58,8 @@ function featureEnabled(key){return manualVerified&&Boolean(cfg[key])&&!manualDi
 if(require.main===module && (!cfg.ready||cfg.guildId!==PRIMARY_GUILD_ID||cfg.bot!==CLIENT_ID))throw Error('先に setup.js を実行してください');
 const DATA_FILE = path.resolve(process.env.DATA_FILE || './data/state.json');
 const HELP_CONTENT_FILE = path.resolve(process.env.HELP_CONTENT_FILE || './help.md');
+// yt-dlp は Bot 自身が data/bin に最新版を置いて使う（無ければ PATH の yt-dlp）
+const ytdlp = require('./ytdlp').createYtDlp({ dir: process.env.YTDLP_DIR || path.join(path.dirname(DATA_FILE), 'bin') });
 const DEFAULT_BOT_VERSION = process.env.BOT_VERSION || '0.0';
 const MUSIC_MP3_DIR = path.resolve(process.env.MUSIC_MP3_DIR || './data/mp3');
 const ADMIN_WEB_PORT = Number(process.env.ADMIN_WEB_PORT || 3000);
@@ -1386,11 +1388,13 @@ function youtubeCookiesArgs() {
 
 function youtubePlayerClients() {
   return YOUTUBE_COOKIES_FILE
-    ? ['android', 'web', 'web_safari', 'mweb']
-    : ['android', 'web'];
+    ? ['default', 'web_safari', 'mweb', 'android']
+    : ['default', 'web_safari', 'android'];
 }
 
 function youtubeExtractorArgs(client) {
+  // default は yt-dlp に任せる（新しい版ほど最適なクライアントを選ぶ）
+  if (!client || client === 'default') return [];
   return ['--extractor-args', `youtube:player_client=${client}`];
 }
 
@@ -1620,6 +1624,10 @@ async function buildMusicPlayingEmbed(session) {
 }
 
 function runCommandCollect(command, args, timeoutMs = 30_000) {
+  if (command === 'yt-dlp') {
+    command = ytdlp.command();
+    args = [...ytdlp.baseArgs(), ...args];
+  }
   return new Promise((resolve) => {
     const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     const stdout = [];
@@ -1760,8 +1768,9 @@ function resolveMp3Item(filename) {
 
 function ytDlpErrorMessage(stderr) {
   if (/Sign in to confirm you.?re not a bot/i.test(stderr)) {
-    return 'YouTube側でBot判定されています。Railwayに YouTube Cookie を設定すると再生できる可能性があります。';
+    return 'YouTube側でBot判定されています。しばらく待つか別の動画で試してください。';
   }
+  if (/Music Premium|members only|only available to .*members/i.test(stderr)) return 'YouTube Music Premium 限定などのメンバー限定動画のため再生できません。';
   if (/Private video/i.test(stderr)) return '非公開動画のため再生できません。';
   if (/Video unavailable/i.test(stderr)) return 'この動画は利用できないため再生できません。';
   if (/copyright/i.test(stderr)) return '著作権または地域制限により、この動画は再生できません。';
@@ -7479,6 +7488,9 @@ client.once('clientReady', async () => {
     });
   }
   setBotVersionPresence();
+  const refreshYtDlp = () => ytdlp.ensure().catch((error) => console.error('yt-dlp の更新に失敗しました:', error.message));
+  refreshYtDlp();
+  setInterval(refreshYtDlp, 6 * 60 * 60_000).unref();
   if (MANUAL_MODE) {
     const guild = client.guilds.cache.get(PRIMARY_GUILD_ID);
     const result = guild ? await manualConfig.verify(guild, cfg).catch((error) => ({ problems: [{ key: 'guild', message: error.message }], disabled: new Set(['guild']) })) : { problems: [{ key: 'guild', message: 'サーバーに参加していません' }], disabled: new Set(['guild']) };
