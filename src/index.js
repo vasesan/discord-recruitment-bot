@@ -7471,6 +7471,13 @@ async function syncMemberRoles(guild) {
 
 client.once('clientReady', async () => {
   console.log(`${client.user.tag} としてログインしました。`);
+  // エラーをカンリチャットへ自動投稿（VPSのログを見に行かなくても分かるように）
+  if (require.main === module && ADMIN_COMMAND_CHANNEL_ID) {
+    require('./error-report').install({
+      secrets: [TOKEN, ADMIN_WEB_PASSWORD, HENRIK_API_KEY],
+      getChannel: () => client.channels.fetch(ADMIN_COMMAND_CHANNEL_ID).catch(() => null),
+    });
+  }
   setBotVersionPresence();
   if (MANUAL_MODE) {
     const guild = client.guilds.cache.get(PRIMARY_GUILD_ID);
