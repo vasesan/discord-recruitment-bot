@@ -163,6 +163,21 @@ test('フリーチャット: 2から3へ移ったら空いた2を消し、3の�
   assert.deepEqual(w.writes, [], '変化が無ければ何もしない');
 });
 
+test('フリーチャット: 記録が消えた番号付きVCも引き取って整理する（2が2つあっても直る）', async () => {
+  bot.__setManualVerified([]);
+  const w = world();
+  await bot.syncListenOnlyChannels(w.guild);
+  // 記録に無い「ch-<1>-2」を2つ、同じカテゴリーに置く
+  for (const cid of ['300000000000000071', '300000000000000072']) {
+    await w.guild.channels.create({ name: 'ch-' + C.free1 + '-2', parent: 'cat' });
+  }
+  bot.__store().data.managedFree = {};
+  w.writes.length = 0;
+  await bot.syncListenOnlyChannels(w.guild);
+  assert.equal(kinds(w.writes, 'delete').length, 2, '空なので両方削除');
+  assert(!kinds(w.writes, 'delete').some(([, cid]) => cid === C.free1));
+});
+
 test('フリーチャット: 1が検証で止まっていれば何もしない', async () => {
   bot.__setManualVerified(['free1']);
   const w = world();

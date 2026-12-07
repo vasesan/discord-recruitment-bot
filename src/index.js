@@ -500,6 +500,8 @@ class Store {
       const parsed = JSON.parse(fs.readFileSync(this.filename, 'utf8'));
       if (parsed && parsed.recruitments) {
         this.data = {
+          // 一覧に無い項目（managedFree など）も捨てずに残す
+          ...parsed,
           recruitments: parsed.recruitments,
           schedulePolls: parsed.schedulePolls || {},
           privateRooms: parsed.privateRooms || {},
@@ -939,6 +941,12 @@ async function syncManualFreeChat(guild) {
     if (!guild.channels.cache.has(id) || id === base.id) delete managed[id];
   }
   const displayName = nameFromBase(base.name);
+  // 記録が消えていても、1と同じカテゴリーにある「1の名前+番号」のVCは Bot 管理として引き取る
+  for (const channel of guild.channels.cache.values()) {
+    if (channel.type !== ChannelType.GuildVoice || channel.id === base.id || managed[channel.id] || channel.parentId !== base.parentId) continue;
+    const number = displayName.parse(channel.name);
+    if (Number.isInteger(number) && number >= 2) managed[channel.id] = true;
+  }
   const extras = assignNumbers(
     guild.channels.cache
       .filter((channel) => channel.type === ChannelType.GuildVoice && managed[channel.id])
@@ -5545,6 +5553,40 @@ function ensureFortuneItems() {
   store.data.fortuneItems = migrateFortuneItems(store.data.fortuneItems);
 }
 
+// 旧Docker版の保存データから、管理Webで追加したおみくじ・恋みくじを一度だけ取り込む。
+// 新しい側が既定のままなら置き換え、編集済みなら無いIDだけ足す。読めなければ次回の起動で再試行。
+async function importLegacyFortunes(file = process.env.LEGACY_STATE_FILE || '/opt/discord-recruitment-bot/data/state.json') {
+  if (store.data.legacyFortuneImport) return store.data.legacyFortuneImport;
+  let legacy;
+  try {
+    legacy = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    console.log(`旧データのおみくじを読み込めませんでした（${error.code || error.message}）: ${file}`);
+    return null;
+  }
+  ensureFortuneItems();
+  const items = Array.isArray(legacy.fortuneItems) && legacy.fortuneItems.length ? migrateFortuneItems(legacy.fortuneItems) : [];
+  const current = store.data.fortuneItems;
+  const onlyDefaults = current.every((item) => String(item.id || '').startsWith('default-'));
+  let added = 0;
+  if (items.length && onlyDefaults) {
+    store.data.fortuneItems = items;
+    added = items.length;
+  } else if (items.length) {
+    const ids = new Set(current.map((item) => item.id));
+    for (const item of items) if (!ids.has(item.id)) { current.push(item); added++; }
+  }
+  store.data.legacyFortuneImport = {
+    at: new Date().toISOString(), file, found: items.length, added,
+    love: items.filter((item) => item.type === 'love').length,
+    custom: items.filter((item) => !String(item.id || '').startsWith('default-')).length,
+  };
+  await store.save();
+  const r = store.data.legacyFortuneImport;
+  console.log(`旧データのおみくじを取り込みました: 旧${r.found}件（うち追加分${r.custom}件・恋みくじ${r.love}件）→ 反映${r.added}件`);
+  return r;
+}
+
 function migrateFortuneItems(items) {
   const oldRegularItems = items.filter((item) =>
     item?.type !== 'love' && item.category && item.content && !item.sections);
@@ -7516,6 +7558,7 @@ client.once('clientReady', async () => {
     });
   }
   setBotVersionPresence();
+  if (require.main === module) importLegacyFortunes().catch((error) => console.error('旧おみくじの取り込みに失敗しました:', error.message));
   const refreshYtDlp = () => ytdlp.ensure().catch((error) => console.error('yt-dlp の更新に失敗しました:', error.message));
   refreshYtDlp();
   setInterval(refreshYtDlp, 6 * 60 * 60_000).unref();
@@ -7853,6 +7896,8 @@ if (require.main === module) {
 module.exports = {
   startAdminWeb,
   syncListenOnlyChannels,
+  importLegacyFortunes,
+  __store: () => store,
   ensureMemberRole,
   syncMemberRoles,
   featureEnabled,
