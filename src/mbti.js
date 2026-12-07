@@ -4,10 +4,10 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 
 const AXES = [
-  { first: 'E', second: 'I', label: ['外向', '内向'] },
-  { first: 'S', second: 'N', label: ['感覚', '直観'] },
-  { first: 'T', second: 'F', label: ['思考', '感情'] },
-  { first: 'J', second: 'P', label: ['判断', '知覚'] },
+  { first: 'E', second: 'I', label: ['外向', '内向'], name: '興味の方向' },
+  { first: 'S', second: 'N', label: ['感覚', '直観'], name: 'ものの見方' },
+  { first: 'T', second: 'F', label: ['思考', '感情'], name: '判断のしかた' },
+  { first: 'J', second: 'P', label: ['判断', '知覚'], name: '外界への接し方' },
 ];
 const TYPES = [];
 for (const a of 'EI') for (const b of 'SN') for (const c of 'TF') for (const d of 'JP') TYPES.push(a + b + c + d);
@@ -83,18 +83,27 @@ function questionPayload(answers = '') {
   return { embeds: [embed], components: [row] };
 }
 
-function resultEmbed(result, roleNote) {
-  // タイプを自分で選んだときは割合なし
-  const lines = !result.percents ? ['自分で選んだタイプです。'] : AXES.map((axis, i) => {
-    const p = result.percents[i];
-    const side = p >= 50 ? `${axis.label[0]}(${axis.first}) ${p}%` : `${axis.label[1]}(${axis.second}) ${100 - p}%`;
-    return `${axis.first} / ${axis.second}：${side}`;
-  });
-  return new EmbedBuilder()
-    .setTitle(`診断結果：${result.type}`)
-    .setDescription(lines.join('\n') + (roleNote ? `\n\n${roleNote}` : ''))
-    .setFooter({ text: 'もう一度 /mbti でやり直せます' })
-    .setColor(0x57f287);
+// 軸ごとに「どちら寄りか」をバーと割合で見せる（結果のタイプ側の割合を表示）
+function axisField(axis, percentFirst, letter) {
+  const firstSide = letter === axis.first;
+  const pct = firstSide ? percentFirst : 100 - percentFirst;
+  const filled = Math.round(percentFirst / 10);
+  const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
+  const label = axis.label[firstSide ? 0 : 1];
+  return {
+    name: `${axis.name}：${label}型 ${pct}%`,
+    value: `${axis.label[0]} ${axis.first} \`${bar}\` ${axis.second} ${axis.label[1]}`,
+  };
 }
 
-module.exports = { AXES, TYPES, QUESTIONS, SCALE, PREFIX, parseCustomId, score, questionPayload, resultEmbed };
+function resultEmbed(result, roleNote) {
+  const embed = new EmbedBuilder()
+    .setTitle(`診断結果：${result.type}`)
+    .setFooter({ text: 'もう一度 /mbti でやり直せます' })
+    .setColor(0x57f287);
+  embed.addFields(AXES.map((axis, i) => axisField(axis, result.percents[i], result.type[i])));
+  if (roleNote) embed.setDescription(roleNote);
+  return embed;
+}
+
+module.exports = { axisField, AXES, TYPES, QUESTIONS, SCALE, PREFIX, parseCustomId, score, questionPayload, resultEmbed };

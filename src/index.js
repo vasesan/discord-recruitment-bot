@@ -388,10 +388,8 @@ const adminChannelMessageCommand = new SlashCommandBuilder()
 
 const mbtiCommand = new SlashCommandBuilder()
   .setName('mbti')
-  .setDescription('MBTI簡易診断（20問・5段階）を受けて、結果のロールをもらいます')
-  .setContexts(InteractionContextType.Guild)
-  .addStringOption((option) => option.setName('タイプ').setDescription('診断せずに自分のタイプを選ぶ場合')
-    .addChoices(...mbti.TYPES.map((type) => ({ name: type, value: type }))));
+  .setDescription('MBTI診断（20問・5段階）を受けて、結果のロールをもらいます')
+  .setContexts(InteractionContextType.Guild);
 
 const privateRoomCommand = new SlashCommandBuilder()
   .setName('部屋設定')
@@ -7708,8 +7706,6 @@ client.on('interactionCreate', async (interaction) => {
   try {
     if (interaction.isChatInputCommand()) {
       if(interaction.commandName==='mbti'){
-        const type=interaction.options.getString('タイプ');
-        if(type&&mbti.TYPES.includes(type))return await interaction.reply({embeds:[mbti.resultEmbed({type,percents:null},await applyMbtiRole(interaction.member,type))],flags:MessageFlags.Ephemeral});
         return await interaction.reply({...mbti.questionPayload(''),flags:MessageFlags.Ephemeral});
       }
       if(interaction.commandName==='通知ロール'){

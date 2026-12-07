@@ -45,17 +45,22 @@ test('MBTI: customId に回答を持ち回る（100文字以内）', () => {
   assert.equal(mbti.parseCustomId('mbti:a:' + '0'.repeat(20) + ':1'), null);
 });
 
-test('MBTI: 自分で選んだ場合の結果表示', () => {
-  const embed = mbti.resultEmbed({ type: 'ENFP', percents: null }, '').toJSON();
-  assert.equal(embed.title, '診断結果：ENFP');
-});
-
 test('MBTI: /mbti コマンドとロール設定キー', () => {
   const cmd = commands.find((c) => c.name === 'mbti');
   assert(cmd);
-  assert.equal(cmd.options[0].choices.length, 16);
+  assert.equal((cmd.options || []).length, 0); // 診断を受けずにタイプを決めることはできない
   assert(manualConfig.ROLE_KEYS.includes('mbtiINTJ'));
   const cfg = manualConfig.parse({ mode: 'manual', guildId: '11111111111111111', bot: '22222222222222222', roles: { mbtiESFP: '33333333333333333' } });
   assert.equal(cfg.mbtiESFP, '33333333333333333');
   assert.equal(cfg.mbtiINTJ, null);
+});
+
+test('MBTI: 結果は軸ごとにバーとタイプ側の割合を出す', () => {
+  const f = mbti.axisField(mbti.AXES[0], 30, 'I');
+  assert.equal(f.name, '興味の方向：内向型 70%');
+  assert.equal(f.value, '外向 E `███░░░░░░░` I 内向');
+  assert.equal(mbti.axisField(mbti.AXES[3], 80, 'J').name, '外界への接し方：判断型 80%');
+  const embed = mbti.resultEmbed(mbti.score('0'.repeat(20)), 'ロール').toJSON();
+  assert.equal(embed.fields.length, 4);
+  assert.equal(embed.description, 'ロール');
 });
