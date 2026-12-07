@@ -23,7 +23,9 @@ function planFreeChat({ base, extras, displayName, max = 20 }) {
     if (spare.name !== name) rename.push({ id: spare.id, name });
   }
   const create = needSpare && !spare ? displayName(index) : null;
-  return { remove, rename, create, activeByIndex };
+  // 1の直後に並べる順番（作成するVCはこの後ろに付く）
+  const order = [...activeExtras, ...(spare ? [spare] : [])].map((extra) => extra.id);
+  return { remove, rename, create, activeByIndex, order };
 }
 
 // 常設1の名前から番号付きの名前を作る（例：フリーチャット1 → フリーチャット2、〇〇-① → 〇〇-②）

@@ -953,14 +953,22 @@ async function syncManualFreeChat(guild) {
     await guild.channels.cache.get(id)?.setName(name, 'フリーチャットVCを前詰め')
       .catch((error) => console.error(`フリーチャットVC ${id} の名前変更に失敗しました:`, error.message));
   }
+  const order = [...plan.order];
   if (plan.create) {
     const created = await guild.channels.create({ ...cloneFreeChatVoiceOptions(base, plan.create), parent: base.parentId })
       .catch((error) => { console.error(`フリーチャットVC ${plan.create} の作成に失敗しました:`, error.message); return null; });
     if (created) {
       store.data.managedFree[created.id] = true;
-      const last = [base, ...extras.filter((extra) => !plan.remove.includes(extra.id)).map((extra) => extra.channel)]
-        .reduce((a, b) => (b.rawPosition > a.rawPosition ? b : a));
-      await created.setPosition(last.rawPosition + 1).catch(() => {});
+      order.push(created.id);
+    }
+  }
+  // 名前どおりの順番（1, 2, 3, …）に並べ直す。ずれているものだけ動かす。
+  for (const [k, id] of order.entries()) {
+    const channel = guild.channels.cache.get(id);
+    const target = base.position + k + 1;
+    if (channel && channel.position !== target) {
+      await channel.setPosition(target, { reason: 'フリーチャットVCを番号順に並べ替え' })
+        .catch((error) => console.error(`フリーチャットVC ${id} の並べ替えに失敗しました:`, error.message));
     }
   }
   await store.save();

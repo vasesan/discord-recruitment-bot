@@ -39,7 +39,8 @@ function world() {
       },
       delete: async () => { writes.push(['delete', cid]); channels.delete(cid); },
       setName: async (n) => { writes.push(['setName', cid, n]); ch.name = n; },
-      setPosition: async () => { writes.push(['setPosition', cid]); },
+      position: Number(cid.slice(-2)),
+      setPosition: async (pos) => { writes.push(['setPosition', cid, pos]); ch.position = pos; },
       ...extra,
     };
     channels.set(cid, ch);
@@ -132,6 +133,29 @@ test('フリーチャット: 人が入るたびに次のVCを作り、聞き専2
   assert(!kinds(w.writes, 'delete').some(([, cid]) => cid === C.free1));
   assert.deepEqual(w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === C.listen2)[3], { ViewChannel: false });
   assert(!touches(w.writes, untouchable));
+});
+
+test('フリーチャット: 2から3へ移ったら名前を入れ替え、番号順に並べ直す（1-3-2にならない）', async () => {
+  bot.__setManualVerified([]);
+  const w = world();
+  const byName = (n) => [...w.channels.values()].find((c) => c.name === 'ch-' + C.free1 + '-' + n);
+  await bot.syncListenOnlyChannels(w.guild);
+  w.join('free1', 'u1');
+  await bot.syncListenOnlyChannels(w.guild);
+  const a = byName(2);
+  a.members.set('u2', { id: 'u2', user: { bot: false } });
+  await bot.syncListenOnlyChannels(w.guild);
+  const b = byName(3);
+  a.members.delete('u2');
+  b.members.set('u2', { id: 'u2', user: { bot: false } });
+  await bot.syncListenOnlyChannels(w.guild);
+  const base = w.channels.get(C.free1);
+  assert.equal(b.name, 'ch-' + C.free1 + '-2');
+  assert.equal(a.name, 'ch-' + C.free1 + '-3');
+  assert(base.position < b.position && b.position < a.position, `order: ${base.position} ${b.position} ${a.position}`);
+  w.writes.length = 0;
+  await bot.syncListenOnlyChannels(w.guild);
+  assert.deepEqual(w.writes, [], '並びが正しければ動かさない');
 });
 
 test('フリーチャット: 1が検証で止まっていれば何もしない', async () => {
