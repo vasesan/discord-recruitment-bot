@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Collection, ChannelType: T, PermissionsBitField, PermissionFlagsBits: P } = require('discord.js');
 const { parse, verify, dangerousPermissions } = require('../src/manual-config');
-const { planFreeChat, nameFromBase } = require('../src/free-chat');
+const { planFreeChat, assignNumbers, nameFromBase } = require('../src/free-chat');
 
 const G = '100000000000000001', BOT = '1518923738047975466';
 const id = (n) => String(200000000000000000n + BigInt(n));
@@ -103,53 +103,74 @@ test('危険な権限の判定', () => {
   assert(dangerousPermissions({ permissions: new PermissionsBitField(P.ManageRoles) }).includes('ManageRoles'));
 });
 
-const name = (i) => 'VC-' + i;
+const x = (id, number, active) => ({ id, number, active });
 test('フリーチャット計画: 全部空なら何もしない（2以降は作らない）', () => {
-  const plan = planFreeChat({ base: { active: false }, extras: [], displayName: name });
-  assert.deepEqual([plan.remove, plan.rename, plan.create], [[], [], null]);
+  const plan = planFreeChat({ base: { active: false }, extras: [] });
+  assert.deepEqual([plan.remove, plan.create], [[], null]);
 });
 
 test('フリーチャット計画: 1に人が入ったら2を作る', () => {
-  const plan = planFreeChat({ base: { active: true }, extras: [], displayName: name });
-  assert.equal(plan.create, 'VC-2');
+  assert.equal(planFreeChat({ base: { active: true }, extras: [] }).create, 2);
 });
 
-test('フリーチャット計画: 使用中が増えるたびに次を1つ用意する', () => {
-  const plan = planFreeChat({ base: { active: true }, extras: [{ id: 'x', name: 'VC-2', active: true }, { id: 'y', name: 'VC-3', active: true }], displayName: name });
-  assert.equal(plan.create, 'VC-4');
-  assert.deepEqual(plan.activeByIndex, { 1: true, 2: true, 3: true });
+test('フリーチャット計画: 全部使用中なら次の番号を作る', () => {
+  const plan = planFreeChat({ base: { active: true }, extras: [x('a', 2, true), x('b', 3, true)] });
+  assert.equal(plan.create, 4);
+  assert.deepEqual(plan.activeByNumber, { 1: true, 2: true, 3: true });
 });
 
-test('フリーチャット計画: 空いた2・3は削除し、使用中を前詰め', () => {
-  const plan = planFreeChat({
-    base: { active: true },
-    extras: [{ id: 'x', name: 'VC-2', active: false }, { id: 'y', name: 'VC-3', active: true }, { id: 'z', name: 'VC-4', active: false }],
-    displayName: name,
-  });
-  assert.deepEqual(plan.rename, [{ id: 'y', name: 'VC-2' }, { id: 'x', name: 'VC-3' }]);
-  assert.deepEqual(plan.remove, ['z']);
+test('フリーチャット計画: 2が空いて3が使用中なら、2を空きとして残し改名しない', () => {
+  const plan = planFreeChat({ base: { active: true }, extras: [x('b', 3, true), x('a', 2, false)] });
+  assert.deepEqual(plan.remove, []);
   assert.equal(plan.create, null);
-  assert.deepEqual(plan.activeByIndex, { 1: true, 2: true });
+  assert.deepEqual(plan.order.map((o) => o.id), ['a', 'b']);
+  assert.deepEqual(plan.activeByNumber, { 1: true, 3: true });
 });
 
-test('フリーチャット計画: 1が空なら空きの追加VCはすべて削除', () => {
-  const plan = planFreeChat({ base: { active: false }, extras: [{ id: 'x', name: 'VC-2', active: false }, { id: 'y', name: 'VC-3', active: true }], displayName: name });
-  assert.deepEqual(plan.remove, ['x']);
+test('フリーチャット計画: 空きが複数なら番号の小さい1つだけ残す', () => {
+  const plan = planFreeChat({ base: { active: true }, extras: [x('a', 2, false), x('b', 3, true), x('c', 4, false)] });
+  assert.deepEqual(plan.remove, ['c']);
+});
+
+test('フリーチャット計画: 1が空なら空の追加VCはすべて削除', () => {
+  const plan = planFreeChat({ base: { active: false }, extras: [x('a', 2, false), x('b', 3, true)] });
+  assert.deepEqual(plan.remove, ['a']);
   assert.equal(plan.create, null);
+});
+
+test('フリーチャット計画: 空いている一番小さい番号で作る', () => {
+  const plan = planFreeChat({ base: { active: true }, extras: [x('b', 3, true)] });
+  assert.equal(plan.create, 2);
 });
 
 test('フリーチャット計画: 上限で止める', () => {
-  const extras = Array.from({ length: 4 }, (_, i) => ({ id: 'e' + i, name: 'VC-' + (i + 2), active: true }));
-  const plan = planFreeChat({ base: { active: true }, extras, displayName: name, max: 5 });
+  const plan = planFreeChat({ base: { active: true }, extras: [x('a', 2, true), x('b', 3, true), x('c', 4, true), x('d', 5, true)], max: 5 });
   assert.equal(plan.create, null);
 });
 
-test('フリーチャットの名前は1の名前に合わせる', () => {
-  assert.equal(nameFromBase('フリーチャット1')(2), 'フリーチャット2');
-  assert.equal(nameFromBase('フリーチャット📞-①')(3), 'フリーチャット📞-③');
-  assert.equal(nameFromBase('フリーチャット１')(2), 'フリーチャット２');
+test('フリーチャットの名前は1の名前に合わせ、名前から番号を読める', () => {
+  const half = nameFromBase('フリーチャット1');
+  assert.equal(half(2), 'フリーチャット2');
+  assert.equal(half.parse('フリーチャット12'), 12);
+  assert.equal(half.parse('雑談2'), null);
+  const circled = nameFromBase('フリーチャット📞-①');
+  assert.equal(circled(3), 'フリーチャット📞-③');
+  assert.equal(circled.parse('フリーチャット📞-③'), 3);
+  const full = nameFromBase('フリーチャット１');
+  assert.equal(full(2), 'フリーチャット２');
+  assert.equal(full.parse('フリーチャット２'), 2);
   assert.equal(nameFromBase('雑談')(2), '雑談-2');
   assert.equal(nameFromBase('VC11')(2), 'VC11-2');
+});
+
+test('フリーチャット番号: 重複したら後ろに別の番号（2が2つできても直る）', () => {
+  const parse = nameFromBase('F1').parse;
+  const numbered = assignNumbers([
+    { id: 'a', name: 'F2', stored: true },
+    { id: 'b', name: 'F2', stored: true },
+    { id: 'c', name: 'F3', stored: 3 },
+  ], parse);
+  assert.deepEqual(numbered.map((e) => e.number), [2, 4, 3]);
 });
 
 test('手動構成の検証: 削除済みのフリーチャット2・3は問題にしない', async () => {
