@@ -388,7 +388,7 @@ const adminChannelMessageCommand = new SlashCommandBuilder()
 
 const mbtiCommand = new SlashCommandBuilder()
   .setName('mbti')
-  .setDescription('MBTI診断（20問・5段階）を受けて、結果のロールをもらいます')
+  .setDescription('MBTI診断（40問・5段階）を受けて、結果のロールをもらいます')
   .setContexts(InteractionContextType.Guild);
 
 const privateRoomCommand = new SlashCommandBuilder()

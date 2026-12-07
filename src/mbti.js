@@ -1,5 +1,5 @@
 'use strict';
-// MBTI風の簡易診断（オリジナル質問20問・5段階評価）。
+// MBTI風の簡易診断（オリジナル質問40問・5段階評価）。
 // 回答は customId に入れて持ち回るので、Bot が再起動しても途中から続けられる。
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 
@@ -34,6 +34,26 @@ const QUESTIONS = [
   { axis: 1, sign: 1, text: '話をするときは、具体的な例や数字があるほうが分かりやすい' },
   { axis: 2, sign: 1, text: '物事は感情よりも筋が通っているかで判断する' },
   { axis: 3, sign: -1, text: 'いくつも選択肢を残しておき、決めるのはギリギリでいい' },
+  { axis: 0, sign: -1, text: '自分から話題を振るより、聞き役に回ることが多い' },
+  { axis: 1, sign: 1, text: '物事は実際にやってみて、手で覚えるほうが得意だ' },
+  { axis: 2, sign: -1, text: '誰かが落ち込んでいると、自分のことのように気になる' },
+  { axis: 3, sign: 1, text: 'やることリストを作って、順番に片付けていくのが好きだ' },
+  { axis: 0, sign: 1, text: '休みの日は家にいるより、外に出かけたくなる' },
+  { axis: 1, sign: -1, text: '同じ作業をくり返すより、新しいやり方を試したくなる' },
+  { axis: 2, sign: 1, text: 'ゲームや話し合いでは、勝ち負けや効率を重視するほうだ' },
+  { axis: 3, sign: -1, text: '急な予定変更があっても、むしろ楽しめる' },
+  { axis: 0, sign: -1, text: '知らない人が多い場では、なかなか自分から話しかけられない' },
+  { axis: 1, sign: 1, text: '将来の夢より、今目の前にある現実的な問題を優先する' },
+  { axis: 2, sign: -1, text: '正しいことでも、相手が傷つきそうなら言い方をかなり選ぶ' },
+  { axis: 3, sign: 1, text: '待ち合わせには余裕を持って早めに着いておきたい' },
+  { axis: 0, sign: 1, text: 'VCに誰かいると、つい入りたくなる' },
+  { axis: 1, sign: -1, text: '本や映画は、裏にあるテーマや意味を考えるのが楽しい' },
+  { axis: 2, sign: 1, text: '人を評価するときは、感情を抜きにして実力で見る' },
+  { axis: 3, sign: -1, text: 'やるべきことがあっても、気分が乗るまで手をつけないことがある' },
+  { axis: 0, sign: -1, text: '一人で黙々と作業しているときが一番落ち着く' },
+  { axis: 1, sign: -1, text: '「なんとなくこうだ」という直感は、だいたい当たる' },
+  { axis: 2, sign: -1, text: '議論で勝つより、場の雰囲気を壊さないことのほうが大事だ' },
+  { axis: 3, sign: 1, text: '一度決めたことは、途中で変えずにやり切りたい' },
 ];
 const SCALE = [
   { value: 2, label: 'そう思う', style: ButtonStyle.Success },
@@ -46,7 +66,7 @@ const SCALE = [
 const PREFIX = 'mbti:';
 
 function parseCustomId(customId) {
-  const m = /^mbti:a:([0-4]{0,19}):([0-4])$/.exec(customId || '');
+  const m = new RegExp(`^mbti:a:([0-4]{0,${QUESTIONS.length - 1}}):([0-4])$`).exec(customId || '');
   return m ? m[1] + m[2] : null;
 }
 
