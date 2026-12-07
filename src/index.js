@@ -47,6 +47,7 @@ const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const {guildId:PRIMARY_GUILD_ID,names}=require('./setup');
 const manualConfig=require('./manual-config');
+const mbti=require('./mbti');
 const MANUAL_CONFIG_FILE=process.env.MANUAL_CONFIG_FILE||'./data/manual.json';
 const cfg=manualConfig.load(MANUAL_CONFIG_FILE)||(fs.existsSync('./data/guild.json')?JSON.parse(fs.readFileSync('./data/guild.json')):{});
 const MANUAL_MODE=cfg.mode==='manual';
@@ -385,6 +386,13 @@ const adminChannelMessageCommand = new SlashCommandBuilder()
   .addStringOption((option) =>
     option.setName('本文').setDescription('送信する本文').setRequired(true).setMaxLength(2000));
 
+const mbtiCommand = new SlashCommandBuilder()
+  .setName('mbti')
+  .setDescription('MBTI簡易診断（20問・5段階）を受けて、結果のロールをもらいます')
+  .setContexts(InteractionContextType.Guild)
+  .addStringOption((option) => option.setName('タイプ').setDescription('診断せずに自分のタイプを選ぶ場合')
+    .addChoices(...mbti.TYPES.map((type) => ({ name: type, value: type }))));
+
 const privateRoomCommand = new SlashCommandBuilder()
   .setName('部屋設定')
   .setDescription('自動作成VCの部屋主設定パネルを開きます')
@@ -415,6 +423,7 @@ const commands = [
   adminAnnouncementCommand,
   adminChannelMessageCommand,
   privateRoomCommand,
+  mbtiCommand,
   new SlashCommandBuilder().setName('通知ロール').setDescription('ゲーム別の募集通知を受け取る・解除する')
    .addStringOption(o=>o.setName('ゲーム').setDescription('通知の種類').setRequired(true).addChoices(...Object.entries(NOTIFY_ROLE_NAMES).map(([value,name])=>({name,value})))),
   ttsCommand,ttsStopCommand,ttsSettingsCommand,ttsDictionaryCommand.setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
@@ -7520,6 +7529,36 @@ async function handleSupportResolve(interaction) {
   }).catch((error) => console.error('サポート通知を解決済みに更新できませんでした:', error.message));
 }
 
+async function handleMbtiButton(interaction) {
+  const answers = mbti.parseCustomId(interaction.customId);
+  if (!answers) return interaction.reply({ content: 'このボタンは使えません。もう一度 /mbti から始めてください。', flags: MessageFlags.Ephemeral });
+  if (answers.length < mbti.QUESTIONS.length) return interaction.update(mbti.questionPayload(answers));
+  const result = mbti.score(answers);
+  const note = await applyMbtiRole(interaction.member, result.type);
+  return interaction.update({ embeds: [mbti.resultEmbed(result, note)], components: [] });
+}
+
+// 結果のタイプのロールを付け、ほかのMBTIロールは外す。ロールは運営が作ったものだけを使う。
+async function applyMbtiRole(member, type) {
+  if (!MANUAL_MODE || !member?.roles) return '';
+  const key = 'mbti' + type;
+  if (!featureEnabled(key)) return '※ このタイプのロールはまだ用意されていません。';
+  const role = member.guild.roles.cache.get(cfg[key]);
+  if (!role || !role.editable || role.id === cfg.admin || manualConfig.dangerousPermissions(role).length) {
+    console.error('MBTIロールを付与できません:', type, cfg[key]);
+    return '※ ロールを付けられませんでした。管理者に連絡してください。';
+  }
+  const others = mbti.TYPES.map((t) => cfg['mbti' + t]).filter((id) => id && id !== role.id && member.roles.cache.has(id));
+  try {
+    if (others.length) await member.roles.remove(others);
+    if (!member.roles.cache.has(role.id)) await member.roles.add(role);
+  } catch (error) {
+    console.error('MBTIロールの付け替えに失敗しました:', error.message);
+    return '※ ロールを付けられませんでした。管理者に連絡してください。';
+  }
+  return `<@&${role.id}> ロールを付けました。`;
+}
+
 function supportStatusContent(name, status) {
   // 名前に含まれる Markdown 記号をそのまま表示する
   const safe = String(name || '担当者').slice(0, 80).replace(/[\\*_~`|>@#]/g, (c) => '\\' + c);
@@ -7640,6 +7679,11 @@ client.on('interactionCreate', async (interaction) => {
   }
   try {
     if (interaction.isChatInputCommand()) {
+      if(interaction.commandName==='mbti'){
+        const type=interaction.options.getString('タイプ');
+        if(type&&mbti.TYPES.includes(type))return await interaction.reply({embeds:[mbti.resultEmbed({type,percents:null},await applyMbtiRole(interaction.member,type))],flags:MessageFlags.Ephemeral});
+        return await interaction.reply({...mbti.questionPayload(''),flags:MessageFlags.Ephemeral});
+      }
       if(interaction.commandName==='通知ロール'){
         const key=interaction.options.getString('ゲーム',true);
         if(!Object.hasOwn(NOTIFY_ROLE_NAMES,key)||!featureEnabled(key))return await interaction.reply({content:'この通知ロールは現在使えません。',flags:MessageFlags.Ephemeral});
@@ -7756,6 +7800,8 @@ client.on('interactionCreate', async (interaction) => {
       await handleFullDmToggle(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith('recruit-cancel:')) {
       await handleCancelRecruitment(interaction);
+    } else if (interaction.isButton() && interaction.customId.startsWith(mbti.PREFIX)) {
+      await handleMbtiButton(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith('support-resolve:')) {
       await handleSupportResolve(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith('support-start:')) {
@@ -7931,6 +7977,7 @@ module.exports = {
   importLegacyFortunes,
   supportStatusContent,
   supportComponentsWithout,
+  applyMbtiRole,
   __store: () => store,
   ensureMemberRole,
   syncMemberRoles,

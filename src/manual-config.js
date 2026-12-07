@@ -18,7 +18,9 @@ const CHANNEL_KINDS = {
   room: [T.GuildVoice], limited: [T.GuildVoice], extra1: [T.GuildVoice], extra2: [T.GuildVoice],
 };
 const OPTIONAL_CHANNELS = ['free2', 'free3'];
-const ROLE_KEYS = ['member', 'admin', 'valorant', 'r6s', 'mahjong', 'splatoon', 'minecraft', 'overwatch', 'apex', 'madamis', 'other', 'drinking'];
+const ROLE_KEYS = ['member', 'admin', 'valorant', 'r6s', 'mahjong', 'splatoon', 'minecraft', 'overwatch', 'apex', 'madamis', 'other', 'drinking',
+  // MBTI診断の結果ロール（mbtiINTJ など16個。無いタイプはロール付与なし）
+  ...[...'EI'].flatMap((a) => [...'SN'].flatMap((b) => [...'TF'].flatMap((c) => [...'JP'].map((d) => 'mbti' + a + b + c + d))))];
 // Bot が人に付けるロール。危険な権限が付いていたら付与しない。
 const GRANTABLE_ROLE_KEYS = ROLE_KEYS.filter((key) => key !== 'admin');
 const DANGEROUS = ['Administrator', 'ManageGuild', 'ManageRoles', 'ManageChannels', 'ManageWebhooks', 'ManageMessages', 'ManageThreads',

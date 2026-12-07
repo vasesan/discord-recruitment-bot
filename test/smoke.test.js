@@ -59,7 +59,7 @@ test('DiscordコマンドがJSONへ変換できる', () => {
     '更新情報',
     'お知らせ',
     'チャット送信',
-    '部屋設定','通知ロール','読み上げ','読み上げ終了','読み上げ設定','読み上げ辞書登録',
+    '部屋設定','mbti','通知ロール','読み上げ','読み上げ終了','読み上げ設定','読み上げ辞書登録',
   ]);
   const recruitment = commands.find((command) => command.name === '募集');
   assert.equal(recruitment.options?.length || 0, 0);
