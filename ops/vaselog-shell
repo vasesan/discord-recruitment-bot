@@ -18,7 +18,10 @@ case "$1" in
     /opt/vasebot/runtime/node --version
     ffmpeg -version | head -n 1
     exit 0 ;;
+  deploy)
+    # production の確認・反映を今すぐ始める（テストと起動確認は update.py が行う）
+    exec sudo -n /usr/bin/systemctl start --no-block vasebot-update.service ;;
   *)
-    echo "allowed: logs [N] | status | version | tools"
+    echo "allowed: logs [N] | status | version | tools | deploy"
     exit 1 ;;
 esac
