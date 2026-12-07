@@ -48,6 +48,7 @@ const CLIENT_ID = process.env.CLIENT_ID;
 const {guildId:PRIMARY_GUILD_ID,names}=require('./setup');
 const manualConfig=require('./manual-config');
 const mbti=require('./mbti');
+const frenemy=require('./frenemy');
 const MANUAL_CONFIG_FILE=process.env.MANUAL_CONFIG_FILE||'./data/manual.json';
 const cfg=manualConfig.load(MANUAL_CONFIG_FILE)||(fs.existsSync('./data/guild.json')?JSON.parse(fs.readFileSync('./data/guild.json')):{});
 const MANUAL_MODE=cfg.mode==='manual';
@@ -391,9 +392,14 @@ const mbtiCommand = new SlashCommandBuilder()
   .setDescription('MBTI診断（50問・5段階）を受けて、結果のロールをもらいます')
   .setContexts(InteractionContextType.Guild);
 
+const frenemyCommand = new SlashCommandBuilder()
+  .setName('フレネミー診断')
+  .setDescription('フレネミー診断（20問・5段階）でフレネミー度を調べます')
+  .setContexts(InteractionContextType.Guild);
+
 const mbtiShareChannelCommand = new SlashCommandBuilder()
   .setName('mbti共有先')
-  .setDescription('MBTI診断の結果を共有するチャンネルを設定します')
+  .setDescription('MBTI診断・フレネミー診断の結果を共有するチャンネルを設定します')
   .setContexts(InteractionContextType.Guild)
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addChannelOption((option) => option.setName('チャンネル').setDescription('共有先のテキストチャンネル').setRequired(true)
@@ -431,6 +437,7 @@ const commands = [
   privateRoomCommand,
   mbtiCommand,
   mbtiShareChannelCommand,
+  frenemyCommand,
   new SlashCommandBuilder().setName('通知ロール').setDescription('ゲーム別の募集通知を受け取る・解除する')
    .addStringOption(o=>o.setName('ゲーム').setDescription('通知の種類').setRequired(true).addChoices(...Object.entries(NOTIFY_ROLE_NAMES).map(([value,name])=>({name,value})))),
   ttsCommand,ttsStopCommand,ttsSettingsCommand,ttsDictionaryCommand.setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
@@ -7576,15 +7583,34 @@ async function handleMbtiButton(interaction) {
 async function handleMbtiShare(interaction) {
   const answers = mbti.parseShareId(interaction.customId);
   if (!answers) return interaction.reply({ content: 'このボタンは使えません。もう一度 /mbti から始めてください。', flags: MessageFlags.Ephemeral });
+  const result = mbti.score(answers);
+  return postQuizShare(interaction, 'MBTI診断', (name) => mbti.shareEmbed(result, name));
+}
+
+async function handleFrenemyButton(interaction) {
+  const again = 'このボタンは使えません。もう一度 /フレネミー診断 から始めてください。';
+  if (interaction.customId.startsWith(frenemy.SHARE_PREFIX)) {
+    const answers = frenemy.parseShareId(interaction.customId);
+    if (!answers) return interaction.reply({ content: again, flags: MessageFlags.Ephemeral });
+    const result = frenemy.score(answers);
+    return postQuizShare(interaction, 'フレネミー診断', (name) => frenemy.shareEmbed(result, name));
+  }
+  const answers = frenemy.parseCustomId(interaction.customId);
+  if (!answers) return interaction.reply({ content: again, flags: MessageFlags.Ephemeral });
+  if (answers.length < frenemy.QUESTIONS.length) return interaction.update(frenemy.questionPayload(answers));
+  return interaction.update(frenemy.resultPayload(frenemy.score(answers), answers));
+}
+
+// 診断結果を共有チャンネルへ投稿する（本人がボタンを押したときだけ）
+async function postQuizShare(interaction, label, buildEmbed) {
   const channelId = store.data.mbtiShareChannel;
   const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : null;
   if (!channel?.isTextBased()) return interaction.reply({ content: '共有先のチャンネルが設定されていません。管理者に連絡してください。', flags: MessageFlags.Ephemeral });
-  const result = mbti.score(answers);
   const name = interaction.member?.displayName || interaction.user.username;
   try {
-    await channel.send({ content: `<@${interaction.user.id}> さんがMBTI診断の結果を共有しました！`, embeds: [mbti.shareEmbed(result, name)], allowedMentions: { parse: [] } });
+    await channel.send({ content: `<@${interaction.user.id}> さんが${label}の結果を共有しました！`, embeds: [buildEmbed(name)], allowedMentions: { parse: [] } });
   } catch (error) {
-    console.error('MBTI結果の共有に失敗しました:', error.message);
+    console.error(label + 'の結果の共有に失敗しました:', error.message);
     return interaction.reply({ content: '共有できませんでした。管理者に連絡してください。', flags: MessageFlags.Ephemeral });
   }
   return interaction.update({ content: `<#${channel.id}> に共有しました。`, components: [] });
@@ -7599,7 +7625,7 @@ async function handleMbtiShareChannel(interaction) {
   }
   store.data.mbtiShareChannel = channel.id;
   await store.save();
-  return interaction.reply({ content: `MBTI診断の共有先を <#${channel.id}> にしました。`, flags: MessageFlags.Ephemeral });
+  return interaction.reply({ content: `MBTI診断・フレネミー診断の共有先を <#${channel.id}> にしました。`, flags: MessageFlags.Ephemeral });
 }
 
 // 結果のタイプのロールを付け、ほかのMBTIロールは外す。ロールは運営が作ったものだけを使う。
@@ -7744,6 +7770,7 @@ client.on('interactionCreate', async (interaction) => {
   }
   try {
     if (interaction.isChatInputCommand()) {
+      if(interaction.commandName==='フレネミー診断')return await interaction.reply({...frenemy.questionPayload(''),flags:MessageFlags.Ephemeral});
       if(interaction.commandName==='mbti共有先')return await handleMbtiShareChannel(interaction);
       if(interaction.commandName==='mbti'){
         return await interaction.reply({...mbti.questionPayload(''),flags:MessageFlags.Ephemeral});
@@ -7864,6 +7891,8 @@ client.on('interactionCreate', async (interaction) => {
       await handleFullDmToggle(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith('recruit-cancel:')) {
       await handleCancelRecruitment(interaction);
+    } else if (interaction.isButton() && interaction.customId.startsWith(frenemy.PREFIX)) {
+      await handleFrenemyButton(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith(mbti.SHARE_PREFIX)) {
       await handleMbtiShare(interaction);
     } else if (interaction.isButton() && interaction.customId.startsWith(mbti.PREFIX)) {
@@ -8045,6 +8074,7 @@ module.exports = {
   supportComponentsWithout,
   applyMbtiRole,
   handleMbtiShare,
+  handleFrenemyButton,
   ensureMbtiRoles,
   __store: () => store,
   ensureMemberRole,
