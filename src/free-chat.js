@@ -3,24 +3,19 @@
 // base: 運営者が作った常設のフリーチャット1。削除・改名・権限変更をしない。
 // extras: Bot が管理する追加VC（番号2以降）。名前は作成時に一度だけ付け、改名しない
 //         （Discord はチャンネル名の変更を10分に2回までに制限しているため）。
-// 規則：空いているVCが常に1つだけあるようにする。
-//   - 1が空いていれば、空の追加VCはすべて削除。
-//   - 1が使用中なら、空の追加VCのうち番号が一番小さいものを1つ残し、他は削除。無ければ空いている最小の番号で作る。
-//   - 並び順は番号順。
+// 規則：空いたVCはすぐ削除し、空きのVCは常に一番下（使用中の最大番号の次）に1つだけ置く。
+//   - 1が空いていれば、空の追加VCはすべて削除（1が空きの役目）。
+//   - 1が使用中なら、使用中の最大番号より大きい空きVCを1つだけ残し、他の空きは削除。無ければ最大番号+1で作る。
+//   - 並び順は番号順。番号は飛ぶことがある（例：1・3・4）。
 function planFreeChat({ base, extras, max = 20 }) {
   const sorted = [...extras].sort((a, b) => a.number - b.number);
   const active = sorted.filter((extra) => extra.active);
-  const empty = sorted.filter((extra) => !extra.active);
+  const top = Math.max(1, ...active.map((extra) => extra.number));
   const needSpare = base.active && 1 + active.length < max;
-  const spare = needSpare ? empty[0] || null : null;
-  const remove = empty.filter((extra) => extra !== spare).map((extra) => extra.id);
+  const spare = needSpare ? sorted.find((extra) => !extra.active && extra.number > top) || null : null;
+  const remove = sorted.filter((extra) => !extra.active && extra !== spare).map((extra) => extra.id);
   const kept = sorted.filter((extra) => extra.active || extra === spare);
-  let create = null;
-  if (needSpare && !spare) {
-    const used = new Set(kept.map((extra) => extra.number));
-    create = 2;
-    while (used.has(create)) create++;
-  }
+  const create = needSpare && !spare ? top + 1 : null;
   const activeByNumber = { 1: base.active };
   for (const extra of active) activeByNumber[extra.number] = true;
   return { remove, create, order: kept.map((extra) => ({ id: extra.id, number: extra.number })), activeByNumber };

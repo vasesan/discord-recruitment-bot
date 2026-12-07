@@ -119,17 +119,18 @@ test('フリーチャット計画: 全部使用中なら次の番号を作る', 
   assert.deepEqual(plan.activeByNumber, { 1: true, 2: true, 3: true });
 });
 
-test('フリーチャット計画: 2が空いて3が使用中なら、2を空きとして残し改名しない', () => {
+test('フリーチャット計画: 2が空いて3が使用中なら、2を消して4を作る（改名しない）', () => {
   const plan = planFreeChat({ base: { active: true }, extras: [x('b', 3, true), x('a', 2, false)] });
-  assert.deepEqual(plan.remove, []);
-  assert.equal(plan.create, null);
-  assert.deepEqual(plan.order.map((o) => o.id), ['a', 'b']);
+  assert.deepEqual(plan.remove, ['a']);
+  assert.equal(plan.create, 4);
+  assert.deepEqual(plan.order.map((o) => o.id), ['b']);
   assert.deepEqual(plan.activeByNumber, { 1: true, 3: true });
 });
 
-test('フリーチャット計画: 空きが複数なら番号の小さい1つだけ残す', () => {
-  const plan = planFreeChat({ base: { active: true }, extras: [x('a', 2, false), x('b', 3, true), x('c', 4, false)] });
-  assert.deepEqual(plan.remove, ['c']);
+test('フリーチャット計画: 一番下の空きだけ残し、途中の空きは消す', () => {
+  const plan = planFreeChat({ base: { active: true }, extras: [x('a', 2, false), x('b', 3, true), x('c', 4, false), x('d', 5, false)] });
+  assert.deepEqual(plan.remove, ['a', 'd']);
+  assert.equal(plan.create, null);
 });
 
 test('フリーチャット計画: 1が空なら空の追加VCはすべて削除', () => {
@@ -138,9 +139,9 @@ test('フリーチャット計画: 1が空なら空の追加VCはすべて削除
   assert.equal(plan.create, null);
 });
 
-test('フリーチャット計画: 空いている一番小さい番号で作る', () => {
+test('フリーチャット計画: 使用中の最大番号の次で作る', () => {
   const plan = planFreeChat({ base: { active: true }, extras: [x('b', 3, true)] });
-  assert.equal(plan.create, 2);
+  assert.equal(plan.create, 4);
 });
 
 test('フリーチャット計画: 上限で止める', () => {

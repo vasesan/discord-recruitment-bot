@@ -135,7 +135,7 @@ test('フリーチャット: 人が入るたびに次のVCを作り、聞き専2
   assert(!touches(w.writes, untouchable));
 });
 
-test('フリーチャット: 2から3へ移っても改名せず、2を空きとして残して番号順に並べる', async () => {
+test('フリーチャット: 2から3へ移ったら空いた2を消し、3の下に4を作る（改名しない）', async () => {
   bot.__setManualVerified([]);
   const w = world();
   const byName = (n) => [...w.channels.values()].find((c) => c.name === 'ch-' + C.free1 + '-' + n);
@@ -151,12 +151,13 @@ test('フリーチャット: 2から3へ移っても改名せず、2を空きと
   w.writes.length = 0;
   await bot.syncListenOnlyChannels(w.guild);
   assert.equal(kinds(w.writes, 'setName').length, 0, '改名しない');
-  assert.equal(kinds(w.writes, 'create').length, 0, '2が空きなので作らない');
-  assert.equal(kinds(w.writes, 'delete').length, 0);
+  assert.deepEqual(kinds(w.writes, 'delete').map(([, cid]) => cid), [a.id]);
+  assert.equal(kinds(w.writes, 'create')[0][1], 'ch-' + C.free1 + '-4');
   const base = w.channels.get(C.free1);
-  assert(base.position < a.position && a.position < b.position, `order: ${base.position} ${a.position} ${b.position}`);
-  assert.deepEqual(w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === C.listen2)[3], { ViewChannel: false }, '2は空なので聞き専2はプライベート');
-  assert.equal(w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === C.listen3)[3].ViewChannel, true, '3に人がいるので聞き専3を表示');
+  const c = byName(4);
+  assert(base.position < b.position && b.position < c.position, `order: ${base.position} ${b.position} ${c.position}`);
+  assert.deepEqual(w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === C.listen2)[3], { ViewChannel: false });
+  assert.equal(w.writes.find(([k, cid]) => k === 'overwrite.edit' && cid === C.listen3)[3].ViewChannel, true);
   w.writes.length = 0;
   await bot.syncListenOnlyChannels(w.guild);
   assert.deepEqual(w.writes, [], '変化が無ければ何もしない');
